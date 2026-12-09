@@ -140,6 +140,45 @@ class TestRecipeParserAndJsonLd(unittest.TestCase):
         self.assertGreaterEqual(len(parsed["instructions"]), 3)
         self.assertEqual(parsed["cook_time"], "PT25M")
 
+    def test_oembed_interleaved_pretzel_bites_recipe(self):
+        caption = (
+            "6 ingredient homemade pretzel bites 🥨😋 "
+            "3/4 cup warm water (110 degrees F) 2 tsp active dry yeast 1 tsp sugar  "
+            "Mix and let sit for 10 minutes  "
+            "2 cups all purpose flour 1/2 tsp salt 1 tbsp melted butter  "
+            "Knead with the dough hook for 5 minutes, then knead by hand 2-3 minutes  "
+            "Note: if you don’t have a stand mixer, combine all ingredients with a wooden spoon or silicone scraper, then knead by hand for 10 minutes  "
+            "Add dough to a greased bowl and cover for 1 hour (in a warm area)  "
+            "Form the dough into logs and cut into about 1 inch pieces  "
+            "Bring 6 cups of water to a boil, then add 1/3 cup baking soda and boil the dough for 30-40 seconds. "
+            "Add the dough directly onto a baking sheet with parchment paper "
+            "Brush with an egg wash and sprinkle kosher salt "
+            "Bake at 425 for 16-20 minutes (can vary depending on size)  "
+            "#easyrecipe #recipes #pretzel"
+        )
+        transcript = (
+            "I'm gonna show you how to make homemade pretzel bites and beer cheese "
+            "three fourth cup warm water 2 teaspoons active dry yeast and 1 teaspoon sugar "
+            "mix let it sit for 10 minutes"
+        )
+        parsed = recipe_parser.deterministic_parse_recipe(caption=caption, transcript=transcript)
+        self.assertEqual(parsed["name"], "6 ingredient homemade pretzel bites")
+        self.assertEqual(
+            parsed["ingredients"],
+            [
+                "3/4 cup warm water (110 degrees F)",
+                "2 tsp active dry yeast",
+                "1 tsp sugar",
+                "2 cups all purpose flour",
+                "1/2 tsp salt",
+                "1 tbsp melted butter",
+                "1/3 cup baking soda",
+            ],
+        )
+        self.assertGreaterEqual(len(parsed["instructions"]), 8)
+        self.assertEqual(parsed["instructions"][0]["text"], "Mix and let sit for 10 minutes.")
+        self.assertIn("Bake at 425", parsed["instructions"][-1]["text"])
+
     def test_build_homeview_json_ld_compliance(self):
         recipe = {
             "id": "abc123",

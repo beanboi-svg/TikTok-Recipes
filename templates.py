@@ -1,4 +1,4 @@
-"""Server-rendered HTML templates, CSS, and client JS for the TikTok-to-HomeView Recipe tool."""
+"""Server-rendered HTML templates for fetching TikTok recipes and rendering Schema.org JSON-LD for Apple HomeView."""
 
 import html
 import json
@@ -79,7 +79,7 @@ a:hover {
 }
 
 .container {
-  max-width: 960px;
+  max-width: 920px;
   margin: 0 auto;
   padding: 28px 20px 80px;
 }
@@ -90,7 +90,7 @@ a:hover {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 36px;
+  margin-bottom: 32px;
 }
 
 .brand {
@@ -109,7 +109,6 @@ a:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
   padding: 7px 14px;
   border-radius: 999px;
   font-size: 0.85rem;
@@ -139,8 +138,8 @@ a:hover {
   justify-content: center;
   border: none;
   border-radius: 999px;
-  padding: 12px 22px;
-  font-size: 0.95rem;
+  padding: 11px 20px;
+  font-size: 0.92rem;
   font-weight: 500;
   cursor: pointer;
   transition: background 0.15s ease, opacity 0.15s ease;
@@ -171,16 +170,6 @@ a:hover {
   background: #dcdce2;
 }
 
-.btn-ghost {
-  background: transparent;
-  color: var(--accent);
-  padding: 8px 12px;
-  font-size: 0.9rem;
-}
-.btn-ghost:hover {
-  background: rgba(0, 113, 227, 0.08);
-}
-
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -192,12 +181,12 @@ a:hover {
 .hero {
   text-align: center;
   padding: 48px 28px 40px;
-  margin-bottom: 24px;
+  margin-bottom: 32px;
 }
 
 .hero h1 {
   margin: 0 0 12px;
-  font-size: clamp(1.85rem, 3.8vw, 2.65rem);
+  font-size: clamp(1.85rem, 3.8vw, 2.5rem);
   font-weight: 600;
   line-height: 1.15;
   color: var(--text);
@@ -205,9 +194,9 @@ a:hover {
 
 .hero p {
   margin: 0 auto 28px;
-  max-width: 540px;
+  max-width: 520px;
   color: var(--muted);
-  font-size: 1.05rem;
+  font-size: 1.02rem;
   font-weight: 400;
 }
 
@@ -215,7 +204,7 @@ a:hover {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-width: 680px;
+  max-width: 660px;
   margin: 0 auto;
 }
 
@@ -240,7 +229,7 @@ a:hover {
   flex: 1 1 260px;
   border: none;
   background: transparent;
-  font-size: 0.98rem;
+  font-size: 0.96rem;
   color: var(--text);
   outline: none;
   padding: 8px 4px;
@@ -257,7 +246,7 @@ textarea.notes-input {
   border-radius: 14px;
   border: 1px solid var(--border-strong);
   background: var(--surface-subtle);
-  font-size: 0.95rem;
+  font-size: 0.94rem;
   color: var(--text);
   resize: vertical;
   outline: none;
@@ -272,7 +261,7 @@ textarea.notes-input:focus {
   display: flex;
   justify-content: center;
   align-items: center;
-  gap: 18px;
+  gap: 16px;
   flex-wrap: wrap;
   font-size: 0.9rem;
   color: var(--muted);
@@ -314,48 +303,15 @@ textarea.notes-input:focus {
   border: 1px solid #d5e5fa;
 }
 
-.steps-strip {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 14px;
-  margin-bottom: 44px;
-}
-
-.step-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  padding: 20px;
-}
-
-.step-num {
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: var(--muted);
-  margin-bottom: 6px;
-}
-
-.step-card strong {
-  display: block;
-  font-size: 0.98rem;
-  font-weight: 600;
-  margin-bottom: 4px;
-}
-
-.step-card .muted {
-  font-size: 0.9rem;
-  line-height: 1.45;
-}
-
 .section-heading {
-  font-size: 1.25rem;
+  font-size: 1.2rem;
   font-weight: 600;
   margin: 0 0 16px;
 }
 
 .recipe-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 18px;
 }
 
@@ -377,7 +333,7 @@ textarea.notes-input:focus {
 
 .recipe-thumb {
   width: 100%;
-  height: 168px;
+  height: 164px;
   object-fit: cover;
   background: var(--bg);
   border-bottom: 1px solid var(--border);
@@ -397,11 +353,11 @@ textarea.notes-input:focus {
 }
 
 .recipe-tile-title {
-  font-size: 1.05rem;
+  font-size: 1.02rem;
   font-weight: 600;
   color: var(--text);
   margin: 0;
-  line-height: 1.3;
+  line-height: 1.35;
 }
 
 .recipe-meta-row {
@@ -409,32 +365,8 @@ textarea.notes-input:focus {
   color: var(--muted);
 }
 
-.recipe-tile-actions {
-  margin-top: auto;
-  padding-top: 10px;
-  display: flex;
-  gap: 8px;
-}
-
 .muted {
   color: var(--muted);
-}
-
-/* 1088x1088 HomeView square preview frame */
-body.homeview-preview-frame {
-  background: #1d1d1f;
-  padding: 24px;
-}
-body.homeview-preview-frame .container {
-  max-width: 760px;
-  width: 100%;
-  aspect-ratio: 1 / 1;
-  overflow-y: auto;
-  background: var(--bg);
-  border-radius: 32px;
-  border: 12px solid #2c2c2e;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
-  padding: 24px;
 }
 
 @media (max-width: 640px) {
@@ -452,7 +384,7 @@ body.homeview-preview-frame .container {
 
 
 def render_home_page(recipes: List[Dict[str, Any]], capabilities: Dict[str, bool]) -> str:
-    """Render the clean Apple-inspired TikTok link input page and saved recipe library."""
+    """Render the TikTok link paste page and saved recipe list."""
     cards_html = []
     for r in recipes:
         thumb = _safe_http_url(r.get("thumbnail_url", ""))
@@ -485,9 +417,8 @@ def render_home_page(recipes: List[Dict[str, Any]], capabilities: Dict[str, bool
                   <h3 class="recipe-tile-title">{_esc(r['name'])}</h3>
                 </a>
                 <div class="recipe-meta-row">{meta_html}</div>
-                <div class="recipe-tile-actions">
-                  <a class="btn btn-primary" style="flex:1;padding:9px 14px;font-size:0.88rem;" href="/recipe/{_esc(r['id'])}">Open</a>
-                  <a class="btn btn-secondary" style="padding:9px 14px;font-size:0.88rem;" href="/recipe/{_esc(r['id'])}?mode=cook">Cook</a>
+                <div style="margin-top:auto;padding-top:10px;">
+                  <a class="btn btn-primary" style="width:100%;padding:9px 14px;font-size:0.88rem;" href="/recipe/{_esc(r['id'])}">Open Recipe</a>
                 </div>
               </div>
             </article>
@@ -499,12 +430,12 @@ def render_home_page(recipes: List[Dict[str, Any]], capabilities: Dict[str, bool
         if cards_html
         else """
         <div class="card" style="text-align:center;color:var(--muted);padding:36px;">
-          No saved recipes yet. Paste a TikTok link above or load the sample recipe.
+          No saved recipes yet. Paste a TikTok link above to get started.
         </div>
         """
     )
 
-    parser_label = "AI Structuring Enabled" if capabilities.get("llm") else "Smart Built-in Parser"
+    parser_label = "AI Parser" if capabilities.get("llm") else "Smart Parser"
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -527,8 +458,8 @@ def render_home_page(recipes: List[Dict[str, Any]], capabilities: Dict[str, bool
     <section class="card hero">
       <h1>TikTok recipes, formatted for HomeView.</h1>
       <p>
-        Paste any TikTok cooking link to extract ingredients and instructions with embedded
-        Schema.org markup for Safari on Apple HomeView.
+        Paste a TikTok video link to extract ingredients and instructions with Schema.org
+        markup so Apple HomeView can render the recipe natively.
       </p>
 
       <form id="fetchForm" class="url-form">
@@ -565,24 +496,6 @@ def render_home_page(recipes: List[Dict[str, Any]], capabilities: Dict[str, bool
 
         <div id="statusBanner" class="status-banner" role="status" aria-live="polite"></div>
       </form>
-    </section>
-
-    <section class="steps-strip" aria-label="How it works with Apple HomeView">
-      <div class="step-card">
-        <div class="step-num">01</div>
-        <strong>Paste a link</strong>
-        <div class="muted">Copy the link from TikTok and select Get Recipe.</div>
-      </div>
-      <div class="step-card">
-        <div class="step-num">02</div>
-        <strong>Hand off to HomeView</strong>
-        <div class="muted">Open the recipe on iPhone near Apple HomeView, or open it in HomeView Safari.</div>
-      </div>
-      <div class="step-card">
-        <div class="step-num">03</div>
-        <strong>Start Cooking</strong>
-        <div class="muted">Safari detects the recipe schema for step-by-step cards and timers.</div>
-      </div>
     </section>
 
     <section>
@@ -631,7 +544,7 @@ def render_home_page(recipes: List[Dict[str, Any]], capabilities: Dict[str, bool
     async function submitFetch(payload) {{
       fetchBtn.disabled = true;
       fetchBtn.textContent = 'Fetching...';
-      showStatus('Fetching TikTok video and formatting for Apple HomeView...', 'info');
+      showStatus('Fetching TikTok video and formatting recipe...', 'info');
       try {{
         const res = await fetch('/api/fetch', {{
           method: 'POST',
@@ -674,7 +587,8 @@ def render_recipe_page(
     json_ld: Dict[str, Any],
     cook_mode_default: bool = False,
 ) -> str:
-    """Render a persistent recipe page with server-rendered HomeView JSON-LD and Kitchen Mode."""
+    """Render a persistent recipe page with server-rendered HomeView Schema.org JSON-LD."""
+    del cook_mode_default
     json_ld_script = _safe_json_for_script(json_ld)
     recipe_json_for_js = _safe_json_for_script(recipe)
 
@@ -733,14 +647,8 @@ def render_recipe_page(
         steps_items.append(
             f"""
             <li id="step-{idx}" class="step-row">
-              <div class="step-row-head">
-                <span class="step-badge">Step {idx} &middot; {_esc(step_name)}</span>
-                <button type="button" class="link-btn jump-cook-btn" data-step="{idx - 1}">
-                  Focus
-                </button>
-              </div>
+              <div class="step-badge">Step {idx} &middot; {_esc(step_name)}</div>
               <p class="step-row-text">{_esc(step_text)}</p>
-              <div class="step-timer-slot" data-step-text="{_esc(step_text)}"></div>
             </li>
             """
         )
@@ -760,18 +668,18 @@ def render_recipe_page(
       align-items: center;
     }
     .recipe-header.has-thumb {
-      grid-template-columns: 164px 1fr;
+      grid-template-columns: 148px 1fr;
     }
     .recipe-hero-img {
-      width: 164px;
-      height: 164px;
+      width: 148px;
+      height: 148px;
       object-fit: cover;
-      border-radius: 16px;
+      border-radius: 14px;
       border: 1px solid var(--border);
     }
     .recipe-title {
       margin: 0 0 8px;
-      font-size: clamp(1.55rem, 3vw, 2.15rem);
+      font-size: clamp(1.5rem, 3vw, 2.05rem);
       font-weight: 600;
       line-height: 1.18;
     }
@@ -780,20 +688,6 @@ def render_recipe_page(
       color: var(--muted);
       margin-top: 10px;
     }
-    .homeview-banner {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      box-shadow: var(--shadow);
-      padding: 16px 22px;
-      margin-bottom: 20px;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 14px;
-      font-size: 0.95rem;
-    }
     .two-col {
       display: grid;
       grid-template-columns: 1fr 1.45fr;
@@ -801,7 +695,7 @@ def render_recipe_page(
     }
     .col-heading {
       margin: 0 0 14px;
-      font-size: 1.15rem;
+      font-size: 1.1rem;
       font-weight: 600;
     }
     .ing-list, .step-list {
@@ -811,7 +705,7 @@ def render_recipe_page(
     }
     .ing-item {
       border-bottom: 1px solid var(--border);
-      padding: 11px 0;
+      padding: 10px 0;
     }
     .ing-item:last-child {
       border-bottom: none;
@@ -821,11 +715,11 @@ def render_recipe_page(
       align-items: flex-start;
       gap: 12px;
       cursor: pointer;
-      font-size: 0.98rem;
+      font-size: 0.96rem;
     }
     .ing-check {
-      width: 19px;
-      height: 19px;
+      width: 18px;
+      height: 18px;
       margin-top: 3px;
       accent-color: var(--accent);
       flex-shrink: 0;
@@ -835,140 +729,26 @@ def render_recipe_page(
       color: var(--muted);
     }
     .step-row {
-      padding: 18px 0;
+      padding: 16px 0;
       border-bottom: 1px solid var(--border);
     }
     .step-row:first-child {
-      padding-top: 4px;
+      padding-top: 2px;
     }
     .step-row:last-child {
       border-bottom: none;
-      padding-bottom: 4px;
-    }
-    .step-row-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-      margin-bottom: 6px;
+      padding-bottom: 2px;
     }
     .step-badge {
       font-weight: 600;
       color: var(--muted);
-      font-size: 0.85rem;
+      font-size: 0.84rem;
+      margin-bottom: 4px;
     }
     .step-row-text {
       margin: 0;
-      font-size: 1.02rem;
+      font-size: 0.98rem;
       line-height: 1.6;
-    }
-    .timer-chip {
-      display: inline-flex;
-      align-items: center;
-      margin-top: 10px;
-      margin-right: 8px;
-      padding: 6px 13px;
-      border-radius: 999px;
-      border: 1px solid var(--border-strong);
-      background: var(--surface-subtle);
-      color: var(--accent);
-      font-weight: 500;
-      font-size: 0.85rem;
-      cursor: pointer;
-    }
-    .timer-chip:hover {
-      background: #eef5fc;
-      border-color: var(--accent);
-    }
-
-    /* Clean Off-White Apple Kitchen Mode */
-    .cook-overlay {
-      display: none;
-      position: fixed;
-      inset: 0;
-      z-index: 50;
-      background: var(--bg);
-      color: var(--text);
-      padding: 22px;
-      flex-direction: column;
-      justify-content: space-between;
-      gap: 16px;
-      overflow-y: auto;
-    }
-    .cook-overlay.active {
-      display: flex;
-    }
-    .cook-top {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      max-width: 880px;
-      width: 100%;
-      margin: 0 auto;
-    }
-    .cook-card {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      box-shadow: var(--shadow);
-      border-radius: 24px;
-      padding: clamp(24px, 4.5vw, 44px);
-      max-width: 880px;
-      width: 100%;
-      margin: 0 auto;
-    }
-    .cook-step-label {
-      color: var(--muted);
-      font-weight: 600;
-      font-size: 0.95rem;
-      margin-bottom: 14px;
-    }
-    .cook-step-text {
-      font-size: clamp(1.35rem, 3vw, 2.05rem);
-      line-height: 1.42;
-      margin: 0 0 18px;
-      font-weight: 500;
-    }
-    .cook-nav {
-      display: flex;
-      gap: 12px;
-      max-width: 880px;
-      width: 100%;
-      margin: 0 auto;
-    }
-    .cook-nav .btn {
-      flex: 1;
-      padding: 16px 20px;
-      font-size: 1rem;
-    }
-    .active-timers-bar {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      justify-content: center;
-    }
-    .live-timer {
-      background: var(--surface);
-      border: 1px solid var(--border-strong);
-      color: var(--text);
-      padding: 8px 14px;
-      border-radius: 999px;
-      font-size: 0.9rem;
-      font-weight: 500;
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      box-shadow: var(--shadow);
-    }
-    .live-timer.done {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #ffffff;
     }
 
     dialog.modal {
@@ -1001,7 +781,7 @@ def render_recipe_page(
       border: 1px solid var(--border-strong);
       background: var(--surface-subtle);
       color: var(--text);
-      font-size: 0.95rem;
+      font-size: 0.94rem;
     }
 
     @media (max-width: 720px) {
@@ -1039,35 +819,23 @@ def render_recipe_page(
       <a class="pill" href="/">All Recipes</a>
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
         <button type="button" id="schemaBtn" class="pill pill-green">HomeView Schema Ready</button>
-        <button type="button" id="previewSquareBtn" class="pill">1088x1088 Preview</button>
         <button type="button" id="copyLinkBtn" class="pill">Copy Link</button>
-        {('<button type="button" id="reparseBtn" class="pill">Re-organize</button>' if (recipe.get('raw_caption') or recipe.get('raw_transcript')) else '')}
+        {('<button type="button" id="reparseBtn" class="pill">Re-parse</button>' if (recipe.get('raw_caption') or recipe.get('raw_transcript')) else '')}
         <button type="button" id="editBtn" class="pill">Edit</button>
         <button type="button" id="deleteBtn" class="pill">Delete</button>
       </div>
     </header>
-
-    <div class="homeview-banner">
-      <div class="muted">
-        <strong style="color:var(--text);">Apple HomeView</strong> &middot; Open this page in HomeView Safari or hand off from iPhone and tap Start Cooking.
-      </div>
-      <button type="button" id="startCookBtn" class="btn btn-primary">
-        Kitchen Mode
-      </button>
-    </div>
 
     <section class="card" style="margin-bottom:20px;">
       <div class="{header_class}">
         {header_media}
         <div>
           <h1 class="recipe-title">{_esc(recipe['name'])}</h1>
-          <p class="muted" style="margin:0;font-size:1rem;">{_esc(recipe.get('description', ''))}</p>
+          <p class="muted" style="margin:0;font-size:0.98rem;">{_esc(recipe.get('description', ''))}</p>
           {f'<div class="recipe-meta-line">{meta_line}</div>' if meta_line else ''}
         </div>
       </div>
     </section>
-
-    <div id="activeTimersOverview" class="active-timers-bar" style="margin-bottom:16px;"></div>
 
     <div class="two-col">
       <section class="card">
@@ -1087,47 +855,17 @@ def render_recipe_page(
 
     {(
         '<details class="card" style="margin-top:20px;">'
-        '<summary style="cursor:pointer;font-weight:600;font-size:0.95rem;">Source Caption and Transcript</summary>'
+        '<summary style="cursor:pointer;font-weight:600;font-size:0.92rem;">Source Caption and Transcript</summary>'
         + (f'<h4 style="margin-bottom:6px;">Video Caption</h4><pre style="white-space:pre-wrap;font-family:inherit;color:var(--muted);margin-top:0;">{_esc(recipe["raw_caption"])}</pre>' if recipe.get("raw_caption") else '')
         + (f'<h4 style="margin-bottom:6px;">Spoken Transcript</h4><pre style="white-space:pre-wrap;font-family:inherit;color:var(--muted);margin-top:0;">{_esc(recipe["raw_transcript"])}</pre>' if recipe.get("raw_transcript") else '')
         + '</details>'
     ) if (recipe.get("raw_caption") or recipe.get("raw_transcript")) else ''}
   </div>
 
-  <!-- Clean Off-White Kitchen Mode -->
-  <div id="cookOverlay" class="cook-overlay" aria-hidden="true">
-    <div class="cook-top">
-      <button type="button" id="exitCookBtn" class="pill">Done</button>
-      <strong style="font-size:1rem;font-weight:600;">{_esc(recipe['name'])}</strong>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button type="button" id="toggleIngDrawerBtn" class="pill">Ingredients</button>
-        <button type="button" id="speakStepBtn" class="pill">Read Aloud</button>
-        <button type="button" id="wakeLockBtn" class="pill">Keep Awake</button>
-      </div>
-    </div>
-
-    <div id="activeTimersCook" class="active-timers-bar"></div>
-
-    <div id="cookCard" class="cook-card">
-      <div id="cookStepLabel" class="cook-step-label"></div>
-      <p id="cookStepText" class="cook-step-text"></p>
-      <div id="cookStepTimers"></div>
-      <div id="cookIngDrawer" style="display:none;margin-top:20px;padding-top:18px;border-top:1px solid var(--border);">
-        <h3 style="margin:0 0 10px;font-size:1rem;font-weight:600;">Ingredients</h3>
-        <ul id="cookIngList" style="margin:0;padding-left:20px;font-size:1.05rem;line-height:1.65;color:var(--muted);"></ul>
-      </div>
-    </div>
-
-    <div class="cook-nav">
-      <button type="button" id="prevStepBtn" class="btn btn-secondary">Previous</button>
-      <button type="button" id="nextStepBtn" class="btn btn-primary">Next Step</button>
-    </div>
-  </div>
-
   <!-- Edit Modal -->
   <dialog id="editModal" class="modal">
     <form id="editForm" method="dialog">
-      <h2 style="margin-top:0;font-size:1.25rem;font-weight:600;">Edit Recipe</h2>
+      <h2 style="margin-top:0;font-size:1.2rem;font-weight:600;">Edit Recipe</h2>
       <div class="form-field">
         <label for="editName">Recipe Name</label>
         <input id="editName" type="text" required>
@@ -1167,9 +905,9 @@ def render_recipe_page(
 
   <!-- JSON-LD Inspector Modal -->
   <dialog id="schemaModal" class="modal">
-    <h2 style="margin-top:0;font-size:1.2rem;font-weight:600;">Apple HomeView Schema.org JSON-LD</h2>
-    <p class="muted" style="font-size:0.92rem;">
-      Safari on Apple HomeView reads this structured block in the page head to enable Start Cooking mode and timers.
+    <h2 style="margin-top:0;font-size:1.15rem;font-weight:600;">Apple HomeView Schema.org JSON-LD</h2>
+    <p class="muted" style="font-size:0.9rem;">
+      Open this URL on Apple HomeView (or hand off from iPhone) and Safari reads this metadata to render the recipe natively.
     </p>
     <pre style="background:var(--bg);padding:14px;border-radius:12px;border:1px solid var(--border);overflow:auto;max-height:360px;font-size:0.84rem;">{_esc(json.dumps(json_ld, ensure_ascii=False, indent=2))}</pre>
     <div style="text-align:right;margin-top:14px;">
@@ -1179,10 +917,8 @@ def render_recipe_page(
 
   <script>
     const RECIPE = {recipe_json_for_js};
-    const COOK_DEFAULT = {'true' if cook_mode_default else 'false'};
     const STORAGE_KEY = 'tiktok_homeview_checks_' + RECIPE.id;
 
-    // Persist ingredient checkboxes in localStorage
     const checks = document.querySelectorAll('.ing-check');
     let savedChecks = {{}};
     try {{ savedChecks = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{{}}'); }} catch (e) {{}}
@@ -1194,240 +930,6 @@ def render_recipe_page(
         localStorage.setItem(STORAGE_KEY, JSON.stringify(savedChecks));
       }});
     }});
-
-    // Detect durations inside step text for one-tap timers
-    function extractDurations(text) {{
-      const found = [];
-      const regex = /(\\d+(?:\\.\\d+)?)\\s*(hours?|hrs?|minutes?|mins?|seconds?|secs?)\\b/gi;
-      let m;
-      while ((m = regex.exec(text)) !== null) {{
-        const num = parseFloat(m[1]);
-        const unit = m[2].toLowerCase();
-        let secs = 0;
-        if (unit.startsWith('h')) secs = Math.round(num * 3600);
-        else if (unit.startsWith('m')) secs = Math.round(num * 60);
-        else secs = Math.round(num);
-        if (secs > 0) {{
-          found.push({{ label: m[0], seconds: secs }});
-        }}
-      }}
-      return found;
-    }}
-
-    // Live timer manager + Web Audio chime
-    const activeTimers = [];
-    function playChime() {{
-      try {{
-        const ctx = new (window.AudioContext || window.webkitAudioContext)();
-        [523.25, 659.25, 783.99].forEach((freq, i) => {{
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.frequency.value = freq;
-          osc.type = 'sine';
-          gain.gain.setValueAtTime(0.18, ctx.currentTime + i * 0.16);
-          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.16 + 0.5);
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.start(ctx.currentTime + i * 0.16);
-          osc.stop(ctx.currentTime + i * 0.16 + 0.55);
-        }});
-      }} catch (e) {{}}
-    }}
-
-    function formatClock(sec) {{
-      const h = Math.floor(sec / 3600);
-      const m = Math.floor((sec % 3600) / 60);
-      const s = sec % 60;
-      if (h > 0) return `${{h}}:${{String(m).padStart(2,'0')}}:${{String(s).padStart(2,'0')}}`;
-      return `${{m}}:${{String(s).padStart(2,'0')}}`;
-    }}
-
-    function renderTimers() {{
-      const bars = [
-        document.getElementById('activeTimersOverview'),
-        document.getElementById('activeTimersCook'),
-      ];
-      bars.forEach(bar => {{
-        bar.innerHTML = '';
-        activeTimers.forEach((t, idx) => {{
-          const el = document.createElement('div');
-          el.className = 'live-timer' + (t.remaining === 0 ? ' done' : '');
-          el.innerHTML = `<span>${{t.label}}: <strong>${{t.remaining === 0 ? 'Done' : formatClock(t.remaining)}}</strong></span>`;
-          const rm = document.createElement('button');
-          rm.type = 'button';
-          rm.textContent = 'Clear';
-          rm.className = 'link-btn';
-          rm.style.fontSize = '0.82rem';
-          if (t.remaining === 0) rm.style.color = '#ffffff';
-          rm.onclick = () => {{ activeTimers.splice(idx, 1); renderTimers(); }};
-          el.appendChild(rm);
-          bar.appendChild(el);
-        }});
-      }});
-    }}
-
-    function startTimer(label, seconds) {{
-      activeTimers.push({{ label, remaining: seconds, chimed: false }});
-      renderTimers();
-    }}
-
-    setInterval(() => {{
-      let changed = false;
-      activeTimers.forEach(t => {{
-        if (t.remaining > 0) {{
-          t.remaining -= 1;
-          changed = true;
-          if (t.remaining === 0 && !t.chimed) {{
-            t.chimed = true;
-            playChime();
-          }}
-        }}
-      }});
-      if (changed) renderTimers();
-    }}, 1000);
-
-    // Populate timer buttons in overview step rows
-    document.querySelectorAll('.step-timer-slot').forEach(slot => {{
-      const durations = extractDurations(slot.dataset.stepText || '');
-      durations.forEach(d => {{
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'timer-chip';
-        btn.textContent = `Start ${{d.label}} timer`;
-        btn.onclick = () => startTimer(d.label, d.seconds);
-        slot.appendChild(btn);
-      }});
-    }});
-
-    // Kitchen Mode State
-    const overlay = document.getElementById('cookOverlay');
-    const stepLabel = document.getElementById('cookStepLabel');
-    const stepText = document.getElementById('cookStepText');
-    const stepTimers = document.getElementById('cookStepTimers');
-    const prevBtn = document.getElementById('prevStepBtn');
-    const nextBtn = document.getElementById('nextStepBtn');
-    const cookIngDrawer = document.getElementById('cookIngDrawer');
-    const cookIngList = document.getElementById('cookIngList');
-    let currentStep = 0;
-
-    RECIPE.ingredients.forEach(ing => {{
-      const li = document.createElement('li');
-      li.textContent = ing;
-      cookIngList.appendChild(li);
-    }});
-
-    function renderCookStep() {{
-      const steps = RECIPE.instructions || [];
-      if (!steps.length) return;
-      currentStep = Math.max(0, Math.min(currentStep, steps.length - 1));
-      const s = steps[currentStep];
-      stepLabel.textContent = `Step ${{currentStep + 1}} of ${{steps.length}}` + (s.name ? ` - ${{s.name}}` : '');
-      stepText.textContent = s.text || '';
-      stepTimers.innerHTML = '';
-      extractDurations(s.text || '').forEach(d => {{
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'timer-chip';
-        btn.textContent = `Start ${{d.label}} timer`;
-        btn.onclick = () => startTimer(d.label, d.seconds);
-        stepTimers.appendChild(btn);
-      }});
-      prevBtn.disabled = currentStep === 0;
-      nextBtn.textContent = currentStep === steps.length - 1 ? 'Finish' : 'Next Step';
-    }}
-
-    function openCookMode(stepIdx = 0) {{
-      currentStep = stepIdx;
-      renderCookStep();
-      overlay.classList.add('active');
-      overlay.setAttribute('aria-hidden', 'false');
-    }}
-
-    function closeCookMode() {{
-      overlay.classList.remove('active');
-      overlay.setAttribute('aria-hidden', 'true');
-      if (window.speechSynthesis) window.speechSynthesis.cancel();
-    }}
-
-    document.getElementById('startCookBtn').onclick = () => openCookMode(0);
-    document.getElementById('exitCookBtn').onclick = closeCookMode;
-    document.querySelectorAll('.jump-cook-btn').forEach(btn => {{
-      btn.onclick = () => openCookMode(parseInt(btn.dataset.step, 10) || 0);
-    }});
-
-    prevBtn.onclick = () => {{ currentStep -= 1; renderCookStep(); }};
-    nextBtn.onclick = () => {{
-      if (currentStep >= (RECIPE.instructions || []).length - 1) {{
-        closeCookMode();
-      }} else {{
-        currentStep += 1;
-        renderCookStep();
-      }}
-    }};
-
-    document.getElementById('toggleIngDrawerBtn').onclick = () => {{
-      cookIngDrawer.style.display = cookIngDrawer.style.display === 'none' ? 'block' : 'none';
-    }};
-
-    document.getElementById('speakStepBtn').onclick = () => {{
-      if (!window.speechSynthesis) return;
-      window.speechSynthesis.cancel();
-      const s = (RECIPE.instructions || [])[currentStep];
-      if (s && s.text) {{
-        const utter = new SpeechSynthesisUtterance(s.text);
-        window.speechSynthesis.speak(utter);
-      }}
-    }};
-
-    let wakeLock = null;
-    const wakeBtn = document.getElementById('wakeLockBtn');
-    wakeBtn.onclick = async () => {{
-      if (!('wakeLock' in navigator)) {{
-        wakeBtn.textContent = 'Keep Awake N/A';
-        return;
-      }}
-      try {{
-        if (wakeLock) {{
-          await wakeLock.release();
-          wakeLock = null;
-          wakeBtn.textContent = 'Keep Awake';
-        }} else {{
-          wakeLock = await navigator.wakeLock.request('screen');
-          wakeBtn.textContent = 'Awake On';
-        }}
-      }} catch (e) {{}}
-    }};
-
-    // Touch swipe support for Apple HomeView touchscreen
-    let touchStartX = null;
-    const cookCard = document.getElementById('cookCard');
-    cookCard.addEventListener('touchstart', e => {{ touchStartX = e.changedTouches[0].screenX; }});
-    cookCard.addEventListener('touchend', e => {{
-      if (touchStartX === null) return;
-      const dx = e.changedTouches[0].screenX - touchStartX;
-      touchStartX = null;
-      if (Math.abs(dx) > 55) {{
-        if (dx < 0 && currentStep < (RECIPE.instructions || []).length - 1) {{
-          currentStep += 1;
-          renderCookStep();
-        }} else if (dx > 0 && currentStep > 0) {{
-          currentStep -= 1;
-          renderCookStep();
-        }}
-      }}
-    }});
-
-    document.addEventListener('keydown', e => {{
-      if (!overlay.classList.contains('active')) return;
-      if (e.key === 'ArrowRight') nextBtn.click();
-      if (e.key === 'ArrowLeft') prevBtn.click();
-      if (e.key === 'Escape') closeCookMode();
-    }});
-
-    // Toolbar Actions
-    document.getElementById('previewSquareBtn').onclick = () => {{
-      document.body.classList.toggle('homeview-preview-frame');
-    }};
 
     document.getElementById('copyLinkBtn').onclick = async (e) => {{
       try {{
@@ -1441,7 +943,6 @@ def render_recipe_page(
     document.getElementById('schemaBtn').onclick = () => schemaModal.showModal();
     document.getElementById('closeSchemaBtn').onclick = () => schemaModal.close();
 
-    // Edit Recipe Modal
     const editModal = document.getElementById('editModal');
     document.getElementById('editBtn').onclick = () => {{
       document.getElementById('editName').value = RECIPE.name || '';
@@ -1495,7 +996,7 @@ def render_recipe_page(
     if (reparseBtn) {{
       reparseBtn.onclick = async () => {{
         reparseBtn.disabled = true;
-        reparseBtn.textContent = 'Organizing...';
+        reparseBtn.textContent = 'Parsing...';
         try {{
           const res = await fetch('/api/recipes/' + encodeURIComponent(RECIPE.id) + '/reparse', {{
             method: 'POST',
@@ -1505,13 +1006,9 @@ def render_recipe_page(
           if (res.ok) window.location.reload();
         }} finally {{
           reparseBtn.disabled = false;
-          reparseBtn.textContent = 'Re-organize';
+          reparseBtn.textContent = 'Re-parse';
         }}
       }};
-    }}
-
-    if (COOK_DEFAULT) {{
-      openCookMode(0);
     }}
   </script>
 </body>

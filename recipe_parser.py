@@ -15,6 +15,28 @@ UNIT_WORDS = (
     r"bunches?|heads?|sprigs?|stalks?|pieces?|handfuls?|drops?|bags?|blocks?|fillets?|breasts?|thighs?"
 )
 
+QUANTITY_UNIT_RE = re.compile(
+    rf"(?P<qty>\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?|[\u00bc-\u00be\u2150-\u215e])\s+"
+    rf"(?P<unit>{UNIT_WORDS})\b",
+    re.IGNORECASE,
+)
+
+TITLE_NUMBER_STOPWORDS = (
+    "ingredient",
+    "ingredients",
+    "minute",
+    "minutes",
+    "min",
+    "hour",
+    "hours",
+    "step",
+    "steps",
+    "way",
+    "ways",
+    "day",
+    "days",
+)
+
 PREP_MODIFIER_WORDS = {
     "chopped",
     "diced",
@@ -49,15 +71,6 @@ PREP_MODIFIER_WORDS = {
     "finely chopped",
     "roughly chopped",
 }
-
-INGREDIENT_LINE_RE = re.compile(
-    rf"^(?:[•\-*▪︎◦●]+|\d+[\s\u00bc-\u00be\u2150-\u215e/.]*)(?:\s+(?:{UNIT_WORDS})\b|\s+[a-zA-Z])",
-    re.IGNORECASE,
-)
-
-FRACTION_START_RE = re.compile(
-    r"^(?:\d+(?:\s+\d+/\d+|/\d+|\.\d+)?|[\u00bc-\u00be\u2150-\u215e])\s+\S+"
-)
 
 STEP_PREFIX_RE = re.compile(r"^(?:step\s*\d+[:.)\-]?|\d+[.)])\s*", re.IGNORECASE)
 
@@ -134,13 +147,81 @@ ACTION_VERBS = (
     "remove",
     "mash",
     "crush",
+    "form",
+    "roll",
+    "shape",
+    "grease",
     "grab",
+)
+
+CAP_ACTION_START_WORDS = (
+    "Preheat",
+    "Heat",
+    "Boil",
+    "Simmer",
+    "Bake",
+    "Roast",
+    "Fry",
+    "Saute",
+    "Sauté",
+    "Sear",
+    "Grill",
+    "Mix",
+    "Whisk",
+    "Stir",
+    "Combine",
+    "Blend",
+    "Chop",
+    "Dice",
+    "Slice",
+    "Mince",
+    "Season",
+    "Marinate",
+    "Pour",
+    "Add",
+    "Toss",
+    "Fold",
+    "Knead",
+    "Chill",
+    "Refrigerate",
+    "Serve",
+    "Garnish",
+    "Cook",
+    "Melt",
+    "Brown",
+    "Drain",
+    "Layer",
+    "Spread",
+    "Top",
+    "Place",
+    "Put",
+    "Cut",
+    "Transfer",
+    "Let",
+    "Set",
+    "Cover",
+    "Turn",
+    "Bring",
+    "Reduce",
+    "Brush",
+    "Sprinkle",
+    "Drizzle",
+    "Flip",
+    "Remove",
+    "Form",
+    "Roll",
+    "Shape",
+    "Note:",
 )
 
 NUMBER_WORDS = {
     "half a": "1/2",
     "half an": "1/2",
     "a half": "1/2",
+    "three fourth": "3/4",
+    "three fourths": "3/4",
+    "three quarter": "3/4",
+    "three quarters": "3/4",
     "quarter": "1/4",
     "a quarter": "1/4",
     "a third": "1/3",
@@ -158,12 +239,14 @@ NUMBER_WORDS = {
 }
 
 SPOKEN_INGREDIENT_RE = re.compile(
-    rf"\b(?P<qty>(?:half\s+an?|a\s+half|a\s+quarter|a\s+third|"
+    rf"\b(?P<qty>(?:three\s+fourths?|three\s+quarters?|half\s+an?|a\s+half|a\s+quarter|a\s+third|"
     rf"one|two|three|four|five|six|seven|eight|nine|ten|twelve|"
     rf"\d+(?:\s+\d+/\d+|/\d+|\.\d+)?|a|an))\s+"
     rf"(?P<unit>{UNIT_WORDS})\s+(?:of\s+)?"
-    rf"(?P<item>[a-zA-Z][a-zA-Z\s\-]{{1,38}}?)"
-    rf"(?=(?:\s+(?:and\s+(?:then\s+)?|then\s+|into\s+|over\s+|until\s+|to\s+the\b|in\s+a\b|on\s+a\b|for\s+\d+|,|and\s+\d+|and\s+(?:half|one|two|three|four|five|six|a)\b)|[.!?;]|$))",
+    rf"(?P<item>[a-zA-Z][a-zA-Z\s\-]{{1,36}}?)"
+    rf"(?=(?:\s+(?:and\s+(?:then\s+)?|then\s+|into\s+|over\s+|until\s+|to\s+(?:the|some)\b|in\s+a\b|on\s+a\b|for\s+\d+|"
+    rf"mix|stir|whisk|fold|knead|let|add|pour|cover|bake|boil|roast|cook|"
+    rf",|and\s+\d+|and\s+(?:half|one|two|three|four|five|six|a)\b)|[.!?;]|$))",
     re.IGNORECASE,
 )
 
@@ -223,59 +306,104 @@ def human_time_to_iso(text: str) -> str:
     return minutes_to_iso_duration(total_minutes)
 
 
-def _strip_emojis(text: str) -> str:
-    return EMOJI_RE.sub(" ", text or "")
-
-
-def _strip_hashtags_and_cta(text: str) -> str:
-    """Remove trailing hashtag clouds, emojis, and common TikTok call-to-action clutter."""
+def _strip_hashtags_and_cta(text: str, preserve_breaks: bool = False) -> str:
+    """Remove hashtags, emojis, and social CTA clutter while optionally preserving break structure."""
     if not text:
         return ""
     lines = []
     for raw_line in text.splitlines():
-        line = _strip_emojis(raw_line).strip()
-        if not line:
-            lines.append("")
-            continue
-        no_tags = re.sub(r"(?:^|\s)#[\w\d_]+", "", line).strip()
-        if not no_tags:
-            continue
-        if re.search(
-            r"^(?:follow\s+for\s+more|link\s+in\s+bio|save\s+this|comment\s+below|like\s+and\s+follow|check\s+out\s+my)",
-            no_tags,
-            re.IGNORECASE,
-        ):
-            continue
-        lines.append(re.sub(r"\s{2,}", " ", no_tags))
+        # Replace emojis with newline boundaries if preserving caption structure
+        line = EMOJI_RE.sub("\n" if preserve_breaks else " ", raw_line)
+        for sub_line in line.splitlines():
+            sub_line = sub_line.strip()
+            if not sub_line:
+                continue
+            no_tags = re.sub(r"(?:^|\s)#[\w\d_]+", "", sub_line).strip()
+            if not no_tags:
+                continue
+            if re.search(
+                r"^(?:follow\s+for\s+more|link\s+in\s+bio|save\s+this|comment\s+below|like\s+and\s+follow|check\s+out\s+my)",
+                no_tags,
+                re.IGNORECASE,
+            ):
+                continue
+            if preserve_breaks:
+                # TikTok oEmbed collapses newlines into double spaces; restore them as newlines
+                no_tags = re.sub(r"\s{2,}", "\n", no_tags)
+                for chunk in no_tags.splitlines():
+                    chunk = chunk.strip()
+                    if chunk:
+                        lines.append(chunk)
+            else:
+                lines.append(re.sub(r"\s{2,}", " ", no_tags))
     return "\n".join(lines).strip()
 
 
+def _split_inline_action_sentences(line: str) -> List[str]:
+    """Break unpunctuated capitalized cooking steps on a single line into separate lines."""
+    if len(line) < 60:
+        return [line]
+    cap_alt = "|".join(re.escape(w) for w in CAP_ACTION_START_WORDS)
+    # Split on ". NextAction" or before Capitalized cooking verb after lowercase/closing-paren word
+    broken = re.sub(rf"(?<=[a-z\)\.])\s+(?=(?:{cap_alt})\b)", "\n", line)
+    return [ln.strip() for ln in broken.splitlines() if ln.strip()]
+
+
+def _split_run_on_ingredient_line(line: str) -> List[str]:
+    """Split a line containing multiple space-separated '<qty> <unit> <ingredient>' items."""
+    if len(line) > 160 and _looks_like_instruction(line):
+        return [line]
+    matches = list(QUANTITY_UNIT_RE.finditer(line))
+    if len(matches) < 2:
+        return [line]
+
+    # Do not split inside instructions like "Bring 6 cups of water to a boil, then add 1/3 cup baking soda..."
+    if _looks_like_instruction(line) and not QUANTITY_UNIT_RE.match(line.lstrip("-•* ")):
+        return [line]
+
+    split_positions: List[int] = []
+    for m in matches[1:]:
+        start = m.start()
+        prefix = line[:start]
+        # Skip quantities inside parentheses or time/size phrases like "(110 degrees F)" or "about 1 inch"
+        if prefix.count("(") > prefix.count(")"):
+            continue
+        if re.search(r"\b(?:for|about|at|to|into|per|or)\s+$", prefix, re.IGNORECASE):
+            continue
+        split_positions.append(start)
+
+    if not split_positions:
+        return [line]
+
+    parts: List[str] = []
+    prev = 0
+    for pos in split_positions:
+        chunk = line[prev:pos].strip(" ,;-")
+        if chunk:
+            parts.append(chunk)
+        prev = pos
+    tail = line[prev:].strip(" ,;-")
+    if tail:
+        parts.append(tail)
+    return parts or [line]
+
+
 def _preprocess_caption_lines(text: str) -> List[str]:
-    """Break inline section headers, bullets, and inline numbered steps onto clean lines."""
+    """Break inline section headers, bullets, numbered steps, and inline ingredient runs onto lines."""
     if not text:
         return []
-    # Normalize exotic bullet symbols to '-'
-    normalized = re.sub(r"[•▪︎▪◦●‣▫️▪️]+", "\n- ", text)
-    # Break before inline headers like "Ingredients:" or "Instructions:"
+    normalized = re.sub(r"[•▪︎▪◦●‣]+", "\n- ", text)
     normalized = INLINE_HEADER_RE.sub(lambda m: f"\n{m.group(1).strip()}:\n", normalized)
-    # Break before inline numbered steps like "1. Boil ... 2. Toss ..."
     normalized = re.sub(r"(?<!\d)(?<!\n)\s+(\d{1,2}[.)]\s+[A-Za-z])", r"\n\1", normalized)
-    return [ln.strip() for ln in normalized.splitlines() if ln.strip()]
 
-
-def _looks_like_ingredient_item(chunk: str) -> bool:
-    s = chunk.strip().lower()
-    if not s or s in PREP_MODIFIER_WORDS:
-        return False
-    if any(s.startswith(mod) for mod in PREP_MODIFIER_WORDS):
-        return False
-    if INGREDIENT_LINE_RE.match(s) or FRACTION_START_RE.match(s):
-        return True
-    if re.search(rf"\b(?:{UNIT_WORDS})\b", s):
-        return True
-    if re.match(r"^(?:salt|pepper|olive oil|butter|garlic|sugar|flour|water|oil)\b", s):
-        return True
-    return False
+    out: List[str] = []
+    for raw_line in normalized.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        for sub in _split_inline_action_sentences(line):
+            out.extend(_split_run_on_ingredient_line(sub))
+    return out
 
 
 def _clean_ingredient_item(item: str) -> str:
@@ -283,27 +411,65 @@ def _clean_ingredient_item(item: str) -> str:
     return cleaned.rstrip(" .;,")
 
 
+def _looks_like_title_hook(line: str) -> bool:
+    lower = line.strip().lower()
+    if re.match(rf"^\d+\s+(?:{'|'.join(TITLE_NUMBER_STOPWORDS)})\b", lower):
+        return True
+    if re.search(r"\b(?:homemade|easy|best|viral|quick|simple|favorite)\b", lower) and not QUANTITY_UNIT_RE.search(lower):
+        return True
+    return False
+
+
+def _looks_like_measured_ingredient(line: str) -> bool:
+    """Return True only if line genuinely looks like an ingredient, never a title or instruction."""
+    cleaned = _clean_ingredient_item(line)
+    if not cleaned or len(cleaned) > 95:
+        return False
+    if _looks_like_title_hook(cleaned):
+        return False
+    if _looks_like_instruction(cleaned):
+        return False
+    if QUANTITY_UNIT_RE.match(cleaned):
+        return True
+    if re.match(r"^(?:\d+(?:\s+\d+/\d+|/\d+)?|[\u00bc-\u00be\u2150-\u215e])\s+[a-zA-Z]", cleaned):
+        return len(cleaned.split()) <= 7
+    if re.match(r"^(?:salt|black pepper|pepper|kosher salt|olive oil|butter|egg wash|water|flour|sugar)\b", cleaned, re.IGNORECASE):
+        return len(cleaned.split()) <= 6
+    return False
+
+
+def _looks_like_ingredient_chunk_for_csv(chunk: str) -> bool:
+    s = chunk.strip().lower()
+    if not s or s in PREP_MODIFIER_WORDS:
+        return False
+    if any(s.startswith(mod) for mod in PREP_MODIFIER_WORDS):
+        return False
+    return _looks_like_measured_ingredient(chunk)
+
+
 def _split_inline_ingredients(line: str) -> List[str]:
     """Split comma/semicolon-separated ingredient lists only when parts are distinct ingredients."""
     cleaned = _clean_ingredient_item(line)
     if ";" in cleaned:
         parts = [_clean_ingredient_item(p) for p in cleaned.split(";") if _clean_ingredient_item(p)]
-        if len(parts) >= 2:
+        if len(parts) >= 2 and all(_looks_like_measured_ingredient(p) for p in parts):
             return parts
 
-    if "," in cleaned and len(cleaned) > 28:
+    if "," in cleaned and len(cleaned) > 22:
         parts = [_clean_ingredient_item(p) for p in cleaned.split(",") if _clean_ingredient_item(p)]
-        ing_like_count = sum(1 for p in parts if _looks_like_ingredient_item(p))
-        if len(parts) >= 2 and ing_like_count >= 2:
+        ing_like_count = sum(1 for p in parts if _looks_like_ingredient_chunk_for_csv(p))
+        if len(parts) >= 2 and ing_like_count == len(parts):
             return parts
 
     return [cleaned] if cleaned else []
 
 
 def _looks_like_instruction(line: str) -> bool:
-    """Return True when a line reads like a cooking action rather than an ingredient."""
+    """Return True when a line reads like a cooking action or note rather than an ingredient."""
     cleaned = re.sub(r"^[•\-*▪︎◦●]+\s*", "", line).strip()
     lower = cleaned.lower()
+    if lower.startswith("note:"):
+        return True
     if STEP_PREFIX_RE.match(cleaned) and (
         any(re.search(rf"\b{re.escape(v)}\b", lower) for v in ACTION_VERBS) or len(cleaned.split()) >= 5
     ):
@@ -311,23 +477,28 @@ def _looks_like_instruction(line: str) -> bool:
     if any(lower.startswith(v + " ") for v in ACTION_VERBS):
         return True
     if re.match(
-        r"^(?:in\s+a\s+|on\s+a\s+|into\s+a\s+|once\s+|then\s+|next\s+|finally\s+|after\s+|meanwhile\s+|when\s+)",
+        r"^(?:in\s+a\s+|on\s+a\s+|into\s+a\s+|once\s+|then\s+|next\s+|finally\s+|after\s+|meanwhile\s+|when\s+|if\s+you\s+)",
         lower,
     ):
         return True
     if re.search(
-        r"(?:°\s*[fc]|\bdegrees\b|\bfor\s+\d+\s*(?:minutes?|mins?|seconds?|secs?|hours?|hrs?)\b|\buntil\s+(?:golden|crispy|tender|smooth|thickened|melted|cooked|done)\b)",
+        r"(?:\bfor\s+\d+(?:-\d+)?\s*(?:minutes?|mins?|seconds?|secs?|hours?|hrs?)\b|\buntil\s+(?:golden|crispy|tender|smooth|thickened|melted|cooked|done)\b|\bto\s+a\s+boil\b)",
         lower,
-    ) and not re.match(r"^\d", lower):
+    ) and not QUANTITY_UNIT_RE.match(lower):
         return True
     return False
 
 
 def _infer_step_title(step_text: str, index: int) -> str:
-    """Create a concise 1-3 word title for a HowToStep."""
+    """Create a concise 1-2 word title for a HowToStep."""
     lower = step_text.lower()
+    if lower.startswith("note:"):
+        return "Note"
     for verb in ACTION_VERBS:
-        if lower.startswith(verb + " ") or f" {verb} " in lower[:40]:
+        if lower.startswith(verb + " "):
+            return verb.capitalize()
+    for verb in ACTION_VERBS:
+        if f" {verb} " in lower[:35]:
             return verb.capitalize()
     return f"Step {index}"
 
@@ -355,7 +526,7 @@ def _extract_times_from_text(text: str) -> Tuple[str, str, str]:
 
     if not cook_iso:
         durations = re.findall(
-            r"(?:bake|roast|simmer|cook|air\s*fry|boil|sear|fry|grill)\b[^.!?\n]{0,35}?\bfor\s+(\d+)\s*(hours?|hrs?|minutes?|mins?)",
+            r"(?:bake|roast|simmer|cook|air\s*fry|boil|sear|fry|grill)\b[^.!?\n]{0,35}?\bfor\s+(\d+)(?:-\d+)?\s*(hours?|hrs?|minutes?|mins?)",
             text,
             re.IGNORECASE,
         )
@@ -388,19 +559,18 @@ def _iso_to_minutes(iso_str: str) -> int:
     return int(m.group(1) or 0) * 60 + int(m.group(2) or 0)
 
 
-def _extract_ingredients_from_transcript(transcript: str) -> List[str]:
-    """Extract spoken quantity + unit + ingredient phrases from a video transcript."""
-    if not transcript:
+def _extract_ingredients_from_text(text: str) -> List[str]:
+    """Extract '<qty> <unit> <ingredient>' phrases from prose/transcript."""
+    if not text:
         return []
     found: List[str] = []
     seen_keys = set()
-    for match in SPOKEN_INGREDIENT_RE.finditer(transcript):
+    for match in SPOKEN_INGREDIENT_RE.finditer(text):
         qty_raw = match.group("qty").strip().lower()
         qty = NUMBER_WORDS.get(qty_raw, "1" if qty_raw in ("a", "an") else qty_raw)
         unit = match.group("unit").strip()
         item = match.group("item").strip(" ,.")
-        # Trim trailing filler words
-        item = re.sub(r"\s+(?:right\s+here|in\s+here|into|onto)$", "", item, flags=re.IGNORECASE).strip()
+        item = re.sub(r"\s+(?:right\s+here|in\s+here|into|onto|to\s+a\s+boil)$", "", item, flags=re.IGNORECASE).strip()
         if len(item) < 2:
             continue
         candidate = f"{qty} {unit} {item}".strip()
@@ -434,23 +604,20 @@ def _split_transcript_into_steps(transcript: str) -> List[str]:
     if not normalized:
         return []
 
-    # Strip pure intro greeting before first action if present
     normalized = re.sub(
-        r"^(?:hey\s+guys|hi\s+everyone|today\s+we(?:'re|\s+are)\s+making\s+[^.!?]+?)\s+(?=(?:so\s+)?(?:first|start|preheat|grab|heat|boil|mix|in\s+a)\b)",
+        r"^(?:hey\s+guys|hi\s+everyone|i(?:'m|\s+am)\s+gonna\s+show\s+you\s+how\s+to\s+make\s+[^.!?]+?|today\s+we(?:'re|\s+are)\s+making\s+[^.!?]+?)\s+(?=(?:so\s+)?(?:first|start|preheat|grab|heat|boil|mix|in\s+a|\d|one|two|three|half)\b)",
         "",
         normalized,
         flags=re.IGNORECASE,
     )
 
-    # First split on sentence punctuation
     chunks = re.split(r"(?<=[.!?])\s+", normalized)
 
-    # Further break unpunctuated / long chunks on spoken transitions or "and <verb>"
     verb_alt = "|".join(re.escape(v) for v in ACTION_VERBS)
     transition_re = re.compile(
-        rf"(?:,\s*(?:and\s+)?|\s+)(?=(?:then|next|after\s+that|meanwhile|finally|lastly|second|third|"
-        rf"once\s+(?:that(?:'s|\s+is)|it(?:'s|\s+is)|the\s+\w+\s+(?:is|are))|"
-        rf"and\s+(?:{verb_alt})\b))",
+        rf"(?:,\s*(?:and\s+)?|\s+)(?=(?:\bthen\b|\bnext\b|\bafter\s+that\b|\bmeanwhile\b|\bfinally\b|\blastly\b|\bsecond\b|\bthird\b|"
+        rf"\bonce\s+(?:that(?:'s|\s+is)|it(?:'s|\s+is)|the\s+\w+\s+(?:is|are))|"
+        rf"\band\s+(?:{verb_alt})\b))",
         re.IGNORECASE,
     )
 
@@ -480,7 +647,7 @@ def _split_transcript_into_steps(transcript: str) -> List[str]:
 def _extract_title_from_transcript(transcript: str) -> str:
     """Try to extract dish name from spoken intro like 'Today we're making ...'."""
     m = re.search(
-        r"(?:today\s+we(?:'re|\s+are)\s+making|we(?:'re|\s+are)\s+making|how\s+to\s+make|let(?:'s|\s+us)\s+make)\s+(?:my\s+|this\s+|the\s+)?([a-zA-Z0-9\s\-']{3,45}?)(?=[.!?,]|\s+(?:so|first|and|with|in\s+just|this\s+is)\b|$)",
+        r"(?:show\s+you\s+how\s+to\s+make|today\s+we(?:'re|\s+are)\s+making|we(?:'re|\s+are)\s+making|how\s+to\s+make|let(?:'s|\s+us)\s+make)\s+(?:my\s+|this\s+|the\s+)?([a-zA-Z0-9\s\-']{3,45}?)(?=[.!?,]|\s+(?:so|first|and|with|in\s+just|this\s+is|three|two|one|\d)\b|$)",
         transcript,
         re.IGNORECASE,
     )
@@ -491,16 +658,21 @@ def _extract_title_from_transcript(transcript: str) -> str:
     return ""
 
 
-def _merge_ingredients(primary: List[str], spoken: List[str]) -> List[str]:
-    """Combine written ingredients with spoken ingredients not already listed."""
+def _merge_ingredients(primary: List[str], secondary: List[str]) -> List[str]:
+    """Combine primary ingredients with additional unique items found in steps/transcript."""
     merged = list(primary)
     primary_blob = " ".join(primary).lower()
-    for item in spoken:
+    stop_units = {
+        "cup", "cups", "tbsp", "tsp", "tablespoon", "tablespoons", "teaspoon",
+        "teaspoons", "ounce", "ounces", "oz", "pound", "pounds", "lb", "lbs",
+        "clove", "cloves", "large", "small", "medium", "fresh", "warm", "boiling",
+    }
+    for item in secondary:
         words = [w for w in re.findall(r"[a-z]+", item.lower()) if len(w) > 2]
-        # Only add spoken ingredient if its main noun isn't already covered in primary
-        core_words = [w for w in words if w not in ("cup", "cups", "tbsp", "tsp", "tablespoon", "tablespoons", "teaspoon", "teaspoons", "ounce", "ounces", "pound", "pounds", "clove", "cloves", "large", "small", "medium", "fresh")]
-        if core_words and not all(w in primary_blob for w in core_words):
+        core_words = [w for w in words if w not in stop_units]
+        if core_words and not any(w in primary_blob for w in core_words):
             merged.append(item)
+            primary_blob += " " + item.lower()
     return merged
 
 
@@ -510,11 +682,16 @@ def deterministic_parse_recipe(
     extra_notes: str = "",
     author_name: str = "",
 ) -> Dict[str, Any]:
-    """Parse TikTok caption, transcript, and optional user notes into structured ingredients and steps."""
+    """Parse TikTok caption, transcript, and optional user notes into clean ingredients and steps."""
     combined_written = "\n".join(
-        part for part in (_strip_hashtags_and_cta(caption), _strip_hashtags_and_cta(extra_notes)) if part
+        part
+        for part in (
+            _strip_hashtags_and_cta(caption, preserve_breaks=True),
+            _strip_hashtags_and_cta(extra_notes, preserve_breaks=True),
+        )
+        if part
     )
-    cleaned_transcript = _strip_hashtags_and_cta(transcript)
+    cleaned_transcript = _strip_hashtags_and_cta(transcript, preserve_breaks=False)
     lines = _preprocess_caption_lines(combined_written)
 
     title = ""
@@ -561,7 +738,9 @@ def deterministic_parse_recipe(
                 if cleaned_step:
                     raw_steps.append(cleaned_step)
             else:
-                ingredients.extend(_split_inline_ingredients(line))
+                for item in _split_inline_ingredients(line):
+                    if item and not _looks_like_title_hook(item):
+                        ingredients.append(item)
             continue
 
         if mode == "instructions":
@@ -571,16 +750,15 @@ def deterministic_parse_recipe(
             continue
 
         # mode == "intro"
-        if _looks_like_instruction(line):
+        if _looks_like_title_hook(line) and not title:
+            intro_lines.append(line)
+        elif _looks_like_instruction(line):
             cleaned_step = _clean_step_sentence(re.sub(r"^[•\-*▪︎◦●]+\s*", "", line))
             if cleaned_step:
                 raw_steps.append(cleaned_step)
-        elif INGREDIENT_LINE_RE.match(line) or (
-            FRACTION_START_RE.match(line) and len(line) < 90 and not line.endswith(".")
-        ):
+        elif _looks_like_measured_ingredient(line):
             ingredients.extend(_split_inline_ingredients(line))
         else:
-            # Check if an intro line is actually a comma-separated list of ingredients
             split_parts = _split_inline_ingredients(line)
             if len(split_parts) >= 2:
                 ingredients.extend(split_parts)
@@ -593,7 +771,6 @@ def deterministic_parse_recipe(
         if 3 <= len(first) <= 85 and not _looks_like_instruction(first):
             title = first
         elif len(first) > 85:
-            # Take just the opening hook phrase as title, keep rest as description/steps
             short_hook = re.split(r"[.!?\-–—]", first)[0].strip()
             if 3 <= len(short_hook) <= 85:
                 title = short_hook
@@ -607,46 +784,50 @@ def deterministic_parse_recipe(
             elif not description and len(line) <= 180:
                 description = line
 
-    # Always inspect spoken transcript for spoken ingredients & step-by-step instructions
-    spoken_ingredients = _extract_ingredients_from_transcript(cleaned_transcript)
+    # Also pull any measured ingredients mentioned inside steps (e.g. "add 1/3 cup baking soda")
+    if raw_steps:
+        step_ingredients = _extract_ingredients_from_text(" ".join(raw_steps))
+        if step_ingredients:
+            ingredients = _merge_ingredients(ingredients, step_ingredients)
+
+    # Pull spoken ingredients from transcript if needed
+    spoken_ingredients = _extract_ingredients_from_text(cleaned_transcript)
     if spoken_ingredients:
         ingredients = _merge_ingredients(ingredients, spoken_ingredients)
 
-    if not raw_steps and cleaned_transcript:
-        raw_steps = _split_transcript_into_steps(cleaned_transcript)
-    elif cleaned_transcript and len(raw_steps) <= 1:
+    # Only use spoken transcript for instructions when the written caption had fewer than 2 steps
+    if len(raw_steps) < 2 and cleaned_transcript:
         transcript_steps = _split_transcript_into_steps(cleaned_transcript)
         if len(transcript_steps) > len(raw_steps):
             raw_steps = transcript_steps
 
-    # If written description is a cooking paragraph and we still lack steps, break it into steps
     if not raw_steps and description:
         parsed_desc_steps = _split_transcript_into_steps(description)
         if parsed_desc_steps:
             raw_steps = parsed_desc_steps
 
-    if not title or re.match(r"^(?:recipe\s+below|link\s+in\s+bio|must\s+try)", title, re.IGNORECASE):
+    if not title or re.match(r"^(?:recipe\s+below|link\s+in\s+bio|must\s+try|save\s+this)", title, re.IGNORECASE):
         spoken_title = _extract_title_from_transcript(cleaned_transcript)
         if spoken_title:
             title = spoken_title
 
     if not title:
-        title = f"{author_name}'s TikTok Recipe" if author_name else "TikTok Kitchen Recipe"
+        title = f"{author_name}'s TikTok Recipe" if author_name else "TikTok Recipe"
 
     if not description or description == title:
         if author_name:
-            description = f"TikTok recipe by {author_name}, organized for Apple HomeView."
+            description = f"TikTok recipe by {author_name}, formatted for Apple HomeView."
         else:
-            description = "TikTok recipe organized into ingredients and steps for Apple HomeView."
+            description = "TikTok recipe formatted for Apple HomeView."
 
     if not ingredients:
         ingredients = [
-            "No written ingredient list was found in this video caption or subtitles. Tap Edit to add exact measurements."
+            "No written ingredient list was found in this video. Tap Edit to add exact measurements."
         ]
 
     if not raw_steps:
         raw_steps = [
-            "No step-by-step instructions were found in this video caption or subtitles. Tap Edit to add steps."
+            "No step-by-step instructions were found in this video. Tap Edit to add steps."
         ]
 
     instructions = [
