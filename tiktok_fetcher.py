@@ -9,6 +9,7 @@ transcript APIs or yt-dlp when available:
 4. Optional third-party transcript API (Supadata or Social Fetch)
 """
 
+import hashlib
 import html
 import http.cookiejar
 import json
@@ -137,6 +138,26 @@ def resolve_canonical_url(url: str, opener: Optional[urllib.request.OpenerDirect
     except Exception:
         pass
     return validated
+
+
+def extract_tiktok_id(url_or_id: str) -> str:
+    """Extract the numeric TikTok video/photo ID from a URL, or return normalized input."""
+    cleaned = (url_or_id or "").strip()
+    if re.fullmatch(r"\d{8,25}", cleaned):
+        return cleaned
+    match = re.search(r"/(?:video|photo|v)/(\d{8,25})(?:\.html)?(?:/|\?|$)", cleaned)
+    if match:
+        return match.group(1)
+    parsed = urllib.parse.urlparse(cleaned)
+    if parsed.scheme and parsed.netloc:
+        return urllib.parse.urlunparse(parsed._replace(query="", fragment=""))
+    return cleaned
+
+
+def hash_tiktok_id(url_or_id: str) -> str:
+    """Return a deterministic 16-character SHA-256 hex hash of the TikTok ID."""
+    tiktok_id = extract_tiktok_id(url_or_id)
+    return hashlib.sha256(tiktok_id.encode("utf-8")).hexdigest()[:16]
 
 
 def fetch_oembed(url: str) -> Dict[str, Any]:
@@ -277,6 +298,8 @@ def fetch_page_details(url: str) -> Dict[str, Any]:
 
     item = _extract_rehydration_item(page_html)
     if item:
+        if item.get("id"):
+            result["tiktok_id"] = str(item["id"]).strip()
         result["description"] = (item.get("desc") or "").strip()
         author = item.get("author") or {}
         if isinstance(author, dict):
@@ -442,6 +465,7 @@ def fetch_tiktok_video(raw_url: str) -> Dict[str, Any]:
     author_name = ""
     author_url = ""
     thumbnail_url = ""
+    tiktok_id = extract_tiktok_id(canonical_url)
 
     # Layer 1: Official TikTok oEmbed API
     try:
@@ -461,6 +485,10 @@ def fetch_tiktok_video(raw_url: str) -> Dict[str, Any]:
     try:
         page_data = fetch_page_details(canonical_url)
         canonical_url = page_data.get("canonical_url") or canonical_url
+        if page_data.get("tiktok_id"):
+            tiktok_id = page_data["tiktok_id"]
+        elif not re.fullmatch(r"\d{8,25}", tiktok_id):
+            tiktok_id = extract_tiktok_id(canonical_url)
         if page_data.get("description") and len(page_data["description"]) >= len(caption):
             caption = page_data["description"]
         if not author_name and page_data.get("author_name"):
@@ -519,6 +547,8 @@ def fetch_tiktok_video(raw_url: str) -> Dict[str, Any]:
     )
 
     return {
+        "tiktok_id": tiktok_id,
+        "tiktok_hash": hash_tiktok_id(tiktok_id),
         "source_url": raw_url.strip(),
         "canonical_url": canonical_url,
         "author_name": author_name,

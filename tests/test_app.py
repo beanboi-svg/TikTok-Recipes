@@ -73,6 +73,19 @@ Preheat the oven to 400 degrees.
         self.assertIsNotNone(item)
         self.assertEqual(item["desc"], "Garlic Butter Shrimp")
 
+    def test_extract_and_hash_tiktok_id(self):
+        vid_id = tiktok_fetcher.extract_tiktok_id("https://www.tiktok.com/@revi/video/7412345678901234567")
+        photo_id = tiktok_fetcher.extract_tiktok_id("https://www.tiktok.com/@revi/photo/7412345678901234567?is_copy=1")
+        mobile_id = tiktok_fetcher.extract_tiktok_id("https://m.tiktok.com/v/7412345678901234567.html")
+        self.assertEqual(vid_id, "7412345678901234567")
+        self.assertEqual(photo_id, "7412345678901234567")
+        self.assertEqual(mobile_id, "7412345678901234567")
+
+        h1 = tiktok_fetcher.hash_tiktok_id("https://www.tiktok.com/@revi/video/7412345678901234567")
+        h2 = tiktok_fetcher.hash_tiktok_id("7412345678901234567")
+        self.assertEqual(h1, h2)
+        self.assertRegex(h1, r"^[a-f0-9]{16}$")
+
 
 class TestRecipeParserGeminiAndTokens(unittest.TestCase):
     def test_deterministic_parse_structured_caption(self):
@@ -335,7 +348,8 @@ class TestLoggingConfigAndDotenv(unittest.TestCase):
 class _InMemoryHandler(app.RecipeRequestHandler):
     """Test harness running RecipeRequestHandler against BytesIO streams without TCP sockets."""
 
-    def __init__(self, method: str, path: str, body=None):
+    def __init__(self, method: str, path: str, recipes_dir: str, body=None):
+        self.recipes_dir = recipes_dir
         self.command = method
         self.path = path
         self.request_version = "HTTP/1.1"
@@ -361,32 +375,56 @@ class _InMemoryHandler(app.RecipeRequestHandler):
         pass
 
 
-class TestStatelessHttpRoutes(unittest.TestCase):
-    def _request(self, method: str, path: str, body=None):
-        handler = _InMemoryHandler(method, path, body=body)
-        getattr(handler, f"do_{method}")()
-        return handler.status_code, handler.wfile.getvalue().decode("utf-8")
+class TestStaticJsonAndHttpRoutes(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.recipes_dir = self.tmpdir.name
 
-    def test_stateless_sample_fetch_homeview_ssr_and_parse(self):
-        status, health_str = self._request("GET", "/api/health")
+    def tearDown(self):
+        self.tmpdir.cleanup()
+
+    def _request(self, method: str, path: str, body=None):
+        handler = _InMemoryHandler(method, path, self.recipes_dir, body=body)
+        getattr(handler, f"do_{method}")()
+        return handler.status_code, handler.wfile.getvalue().decode("utf-8"), handler.response_headers
+
+    def test_sample_fetch_writes_static_hashed_json_and_serves_homeview_ssr(self):
+        status, health_str, _ = self._request("GET", "/api/health")
         self.assertEqual(status, 200)
         health = json.loads(health_str)
-        self.assertEqual(health["storage"], "client-side")
+        self.assertEqual(health["storage"], "static-json-client-list")
 
-        status, html_home = self._request("GET", "/")
+        status, html_home, _ = self._request("GET", "/")
         self.assertEqual(status, 200)
         self.assertIn("localStorage", html_home)
 
-        status, body_str = self._request("POST", "/api/fetch", {"sample": True})
+        status, body_str, _ = self._request("POST", "/api/fetch", {"sample": True})
         self.assertEqual(status, 200)
         payload = json.loads(body_str)
-        self.assertEqual(payload["json_ld"]["@type"], "Recipe")
-        recipe_url = payload["recipe_url"]
-        self.assertTrue(recipe_url.startswith("/recipe?d="))
+        expected_hash = tiktok_fetcher.hash_tiktok_id("7400000000000000001")
+        self.assertEqual(payload["tiktok_hash"], expected_hash)
+        self.assertEqual(payload["json_url"], f"/{expected_hash}.json")
+        self.assertEqual(payload["recipe_url"], f"/{expected_hash}/")
 
-        # Server decodes ?d= on the fly and emits Schema.org JSON-LD in <head>
-        status, html_recipe = self._request("GET", recipe_url)
+        # Verify static JSON file exists on disk and is served directly at /<hash>.json
+        static_file = os.path.join(self.recipes_dir, f"{expected_hash}.json")
+        self.assertTrue(os.path.isfile(static_file))
+
+        status, raw_static_json, headers = self._request("GET", payload["json_url"])
         self.assertEqual(status, 200)
+        self.assertEqual(headers.get("Content-Type"), "application/json; charset=utf-8")
+        static_doc = json.loads(raw_static_json)
+        self.assertEqual(static_doc["json_ld"]["@type"], "Recipe")
+        self.assertEqual(static_doc["recipe"]["name"], "Creamy Garlic Tuscan Salmon (25-Minute Dinner!)")
+
+        # Verify path traversal is rejected
+        status, _, _ = self._request("GET", "/../../etc/passwd.json")
+        self.assertEqual(status, 404)
+
+        # Verify /<hash>/ renders HTML with Schema.org JSON-LD in <head>
+        status, html_recipe, _ = self._request("GET", payload["recipe_url"])
+        self.assertEqual(status, 200)
+        self.assertIn(payload["json_url"], html_recipe)
         ld_match = re.search(
             r'<script type="application/ld\+json">\s*(.*?)\s*</script>',
             html_recipe,
@@ -397,13 +435,14 @@ class TestStatelessHttpRoutes(unittest.TestCase):
         self.assertEqual(embedded_ld["@type"], "Recipe")
         self.assertEqual(embedded_ld["name"], "Creamy Garlic Tuscan Salmon (25-Minute Dinner!)")
 
-        # Stateless edit encode + XSS escaping check
-        status, edited_str = self._request(
+        # Edit updates static <hash>.json and escapes XSS
+        status, edited_str, _ = self._request(
             "POST",
             "/api/parse",
             {
                 "mode": "encode",
-                "id": payload["recipe"]["id"],
+                "id": expected_hash,
+                "tiktok_hash": expected_hash,
                 "name": "Mom's Salmon </script><script>alert(1)</script>",
                 "prep_time": "12 min",
                 "cook_time": "18 min",
@@ -415,18 +454,20 @@ class TestStatelessHttpRoutes(unittest.TestCase):
         edited = json.loads(edited_str)
         self.assertEqual(edited["recipe"]["total_time"], "PT30M")
 
-        status, html_after_edit = self._request("GET", edited["recipe_url"])
+        status, html_after_edit, _ = self._request("GET", edited["recipe_url"])
         self.assertEqual(status, 200)
         self.assertNotIn("<script>alert(1)</script>", html_after_edit)
 
     def test_fetch_with_mocked_tiktok_link_and_invalid_url_rejection(self):
-        status, err_str = self._request("POST", "/api/fetch", {"url": "http://localhost:9999/bad"})
+        status, err_str, _ = self._request("POST", "/api/fetch", {"url": "http://localhost:9999/bad"})
         self.assertEqual(status, 400)
         self.assertIn("valid TikTok link", json.loads(err_str)["error"])
 
         mock_video = {
+            "tiktok_id": "7498765432100000987",
+            "tiktok_hash": tiktok_fetcher.hash_tiktok_id("7498765432100000987"),
             "source_url": "https://vm.tiktok.com/ZMtest/",
-            "canonical_url": "https://www.tiktok.com/@chef/video/987",
+            "canonical_url": "https://www.tiktok.com/@chef/video/7498765432100000987",
             "author_name": "Chef Joy",
             "author_url": "https://www.tiktok.com/@chef",
             "thumbnail_url": "https://example.com/thumb.jpg",
@@ -436,21 +477,26 @@ class TestStatelessHttpRoutes(unittest.TestCase):
             "warnings": [],
         }
         with patch("tiktok_fetcher.fetch_tiktok_video", return_value=mock_video):
-            status, res_str = self._request(
+            status, res_str, _ = self._request(
                 "POST", "/api/fetch", {"url": "https://vm.tiktok.com/ZMtest/"}
             )
             self.assertEqual(status, 200)
             data = json.loads(res_str)
+            self.assertEqual(data["tiktok_hash"], mock_video["tiktok_hash"])
+            self.assertEqual(data["json_url"], f"/{mock_video['tiktok_hash']}.json")
+            self.assertEqual(data["recipe_url"], f"/{mock_video['tiktok_hash']}/")
             self.assertEqual(data["recipe"]["name"], "Lemon Pasta")
             self.assertEqual(data["json_ld"]["author"]["name"], "Chef Joy")
 
-            # Stateless re-parse mode
-            status, reparse_str = self._request(
+            # Re-parse mode updates the same hashed static JSON file
+            status, reparse_str, _ = self._request(
                 "POST",
                 "/api/parse",
                 {
                     "mode": "reparse",
-                    "id": data["recipe"]["id"],
+                    "id": data["tiktok_hash"],
+                    "tiktok_hash": data["tiktok_hash"],
+                    "tiktok_id": mock_video["tiktok_id"],
                     "raw_caption": mock_video["caption"],
                     "extra_notes": "Ingredients:\n- 1 tbsp butter",
                 },

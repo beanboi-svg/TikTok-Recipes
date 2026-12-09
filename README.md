@@ -4,8 +4,9 @@ A stateless, database-free web app that fetches a TikTok recipe link, strips out
 
 ## Architecture (No Server Database)
 
-- **Client-Side Library:** Saved recipes are stored in your browser's `localStorage` (`homeview_recipes_v1`)—the server stores nothing.
-- **Stateless Apple HomeView Links:** Each converted recipe gets a compressed shareable URL (`/recipe?d=...`). When Apple HomeView Safari opens that URL (or receives it via iPhone Handoff), the server decodes `?d=` on the fly and emits `<script type="application/ld+json">` (`schema.org/Recipe`) right in `<head>`.
+- **Static Hashed JSON Files:** Each fetched recipe's JSON output is saved to `recipes/<hash>.json` (where `<hash>` is a SHA-256 hash of the TikTok video ID) and served directly at `/<hash>.json`.
+- **Apple HomeView Pages:** Opening `/<hash>/` reads that static JSON file and emits `<script type="application/ld+json">` (`schema.org/Recipe`) right in `<head>` for Apple HomeView Safari so any shared link can be revisited directly.
+- **Client-Side Library:** Your saved recipe list lives in your browser's `localStorage` (`homeview_recipes_v1`).
 
 ## Setup & Configuration (`.env`)
 

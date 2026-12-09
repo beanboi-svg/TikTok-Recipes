@@ -1,13 +1,17 @@
-"""Stateless web server and HTTP API for fetching TikTok recipes for Apple HomeView.
+"""Web server saving parsed TikTok recipe JSON as static files keyed by TikTok ID hash.
 
-All saved recipes live client-side in browser localStorage; shareable /recipe?d=...
-URLs carry a compact compressed payload so the server can emit Schema.org/Recipe
-JSON-LD in <head> for Apple HomeView without any server-side database.
+No server database is used:
+- Each fetched recipe's JSON output is written to a static file: recipes/<hash>.json
+  where <hash> is a SHA-256 hash of the TikTok video ID.
+- The web server serves that static file at /<hash>.json and renders the
+  formatted Apple HomeView Schema.org HTML page at /<hash>/.
+- The user's personal recipe list is stored client-side in browser localStorage.
 """
 
 import json
 import logging
 import os
+import re
 import shutil
 import time
 import urllib.parse
@@ -26,8 +30,13 @@ import tiktok_fetcher
 http_logger = logging.getLogger("http")
 app_logger = logging.getLogger("app")
 
+DEFAULT_RECIPES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "recipes")
+HASH_RE = re.compile(r"^[a-f0-9]{12,64}$")
+
 
 SAMPLE_TIKTOK_DATA = {
+    "tiktok_id": "7400000000000000001",
+    "tiktok_hash": tiktok_fetcher.hash_tiktok_id("7400000000000000001"),
     "source_url": "https://www.tiktok.com/@nonnaskitchen/video/7400000000000000001",
     "canonical_url": "https://www.tiktok.com/@nonnaskitchen/video/7400000000000000001",
     "author_name": "Nonna's Kitchen",
@@ -88,6 +97,60 @@ def load_dotenv(env_path: Optional[str] = None) -> None:
 load_dotenv()
 
 
+def get_recipes_dir(custom_dir: Optional[str] = None) -> str:
+    """Return directory where static <hash>.json recipe files are stored and served."""
+    path = custom_dir or os.environ.get("RECIPES_DIR", DEFAULT_RECIPES_DIR)
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def _safe_static_json_path(recipe_hash: str, recipes_dir: Optional[str] = None) -> Optional[str]:
+    if not HASH_RE.fullmatch(recipe_hash or ""):
+        return None
+    base_dir = os.path.abspath(get_recipes_dir(recipes_dir))
+    target = os.path.abspath(os.path.join(base_dir, f"{recipe_hash}.json"))
+    if not target.startswith(base_dir + os.sep):
+        return None
+    return target
+
+
+def write_static_recipe_json(
+    recipe_hash: str,
+    recipe: Dict[str, Any],
+    json_ld: Dict[str, Any],
+    recipes_dir: Optional[str] = None,
+) -> str:
+    """Write structured recipe + Schema.org JSON-LD to recipes/<hash>.json."""
+    path = _safe_static_json_path(recipe_hash, recipes_dir=recipes_dir)
+    if not path:
+        raise ValueError(f"Invalid recipe hash: {recipe_hash}")
+    static_doc = {
+        "id": recipe_hash,
+        "tiktok_id": recipe.get("tiktok_id", ""),
+        "tiktok_hash": recipe_hash,
+        "json_url": f"/{recipe_hash}.json",
+        "recipe_url": f"/{recipe_hash}/",
+        "recipe": {k: v for k, v in recipe.items() if k not in ("raw_caption", "raw_transcript")},
+        "json_ld": json_ld,
+    }
+    tmp_path = path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as fh:
+        json.dump(static_doc, fh, ensure_ascii=False, indent=2)
+    os.replace(tmp_path, path)
+    return path
+
+
+def read_static_recipe_json(
+    recipe_hash: str, recipes_dir: Optional[str] = None
+) -> Optional[Dict[str, Any]]:
+    """Read raw static JSON file from recipes/<hash>.json."""
+    path = _safe_static_json_path(recipe_hash, recipes_dir=recipes_dir)
+    if not path or not os.path.isfile(path):
+        return None
+    with open(path, "r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
 def get_capabilities() -> Dict[str, Any]:
     """Report which extractors/LLMs are configured on this server."""
     gemini = bool(os.environ.get("GEMINI_API_KEY", "").strip())
@@ -122,14 +185,23 @@ def _recompute_total_time(prep_iso: str, cook_iso: str) -> str:
 def _build_recipe_payload(
     structured: Dict[str, Any],
     video_data: Dict[str, Any],
-    recipe_id: Optional[str] = None,
+    recipe_hash: Optional[str] = None,
 ) -> Dict[str, Any]:
     now = datetime.now(timezone.utc).isoformat()
-    rid = recipe_id or uuid.uuid4().hex[:10]
+    canonical_or_source = video_data.get("canonical_url", "") or video_data.get("source_url", "")
+    tiktok_id = video_data.get("tiktok_id") or tiktok_fetcher.extract_tiktok_id(canonical_or_source)
+    computed_hash = recipe_hash or video_data.get("tiktok_hash") or (
+        tiktok_fetcher.hash_tiktok_id(tiktok_id)
+        if tiktok_id
+        else tiktok_fetcher.hash_tiktok_id(uuid.uuid4().hex)
+    )
+
     return {
-        "id": rid,
+        "id": computed_hash,
+        "tiktok_id": tiktok_id,
+        "tiktok_hash": computed_hash,
         "source_url": video_data.get("source_url", ""),
-        "canonical_url": video_data.get("canonical_url", "") or video_data.get("source_url", ""),
+        "canonical_url": canonical_or_source,
         "author_name": video_data.get("author_name", ""),
         "author_url": video_data.get("author_url", ""),
         "thumbnail_url": video_data.get("thumbnail_url", ""),
@@ -154,10 +226,11 @@ def _build_recipe_payload(
 
 
 class RecipeRequestHandler(BaseHTTPRequestHandler):
-    """Stateless HTTP handler serving client-storage UI and SSR HomeView JSON-LD pages."""
+    """HTTP handler serving static hashed recipe JSON files and Apple HomeView HTML pages."""
+
+    recipes_dir: Optional[str] = None
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-        # Route BaseHTTPRequestHandler logs through our env-configured logger
         http_logger.info("%s - %s", self.address_string(), format % args)
 
     def _base_url(self) -> str:
@@ -177,13 +250,19 @@ class RecipeRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(encoded)
 
-    def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
-        encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    def _send_bytes(self, body: bytes, content_type: str, status: int = HTTPStatus.OK) -> None:
         self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(encoded)))
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(encoded)
+        self.wfile.write(body)
+
+    def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
+        self._send_bytes(
+            json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            "application/json; charset=utf-8",
+            status=status,
+        )
 
     def _read_json_body(self) -> Dict[str, Any]:
         length = int(self.headers.get("Content-Length") or 0)
@@ -211,25 +290,69 @@ class RecipeRequestHandler(BaseHTTPRequestHandler):
             self._send_json(
                 {
                     "status": "ok",
-                    "storage": "client-side",
+                    "storage": "static-json-client-list",
                     "capabilities": get_capabilities(),
                     "logging": logger_config.get_logging_settings(),
                 }
             )
             return
 
-        if path == "/recipe":
-            token = (query.get("d") or [""])[0]
+        # Serve static JSON file: /<hash>.json
+        static_json_match = re.match(r"^/([a-f0-9]{12,64})\.json$", path)
+        if static_json_match:
+            recipe_hash = static_json_match.group(1)
+            file_path = _safe_static_json_path(recipe_hash, recipes_dir=self.recipes_dir)
+            if not file_path or not os.path.isfile(file_path):
+                self._send_json({"error": "Recipe JSON not found"}, status=HTTPStatus.NOT_FOUND)
+                return
+            with open(file_path, "rb") as fh:
+                self._send_bytes(fh.read(), "application/json; charset=utf-8")
+            return
+
+        # Render web-friendly Apple HomeView HTML page from static JSON: /<hash>/ (or /<hash>)
+        recipe_hash_match = re.match(r"^/([a-f0-9]{12,64})$", path)
+        if recipe_hash_match:
+            recipe_hash = recipe_hash_match.group(1)
+            doc = read_static_recipe_json(recipe_hash, recipes_dir=self.recipes_dir)
+            if not doc or not isinstance(doc.get("recipe"), dict):
+                self._send_html(
+                    "<h1>Recipe not found</h1><p><a href='/'>Back to recipes</a></p>",
+                    status=HTTPStatus.NOT_FOUND,
+                )
+                return
+            recipe = doc["recipe"]
+            page_url = f"{self._base_url()}/{recipe_hash}/"
+            json_ld = recipe_parser.build_homeview_json_ld(recipe, page_url)
+            self._send_html(
+                templates.render_recipe_page(
+                    recipe,
+                    json_ld,
+                    json_url=f"/{recipe_hash}.json",
+                    recipe_url=f"/{recipe_hash}/",
+                )
+            )
+            return
+
+        # Optional fallback for compressed ?d= links
+        if path == "/recipe" and query.get("d"):
+            token = query["d"][0]
             recipe = recipe_parser.decode_recipe_token(token)
             if not recipe:
                 self._send_html(
-                    "<h1>Recipe link is missing or invalid</h1><p><a href='/'>Back to recipes</a></p>",
+                    "<h1>Recipe link is invalid</h1><p><a href='/'>Back to recipes</a></p>",
                     status=HTTPStatus.NOT_FOUND,
                 )
                 return
             page_url = f"{self._base_url()}/recipe?d={urllib.parse.quote(token, safe='')}"
             json_ld = recipe_parser.build_homeview_json_ld(recipe, page_url)
-            self._send_html(templates.render_recipe_page(recipe, json_ld, share_token=token))
+            self._send_html(
+                templates.render_recipe_page(
+                    recipe,
+                    json_ld,
+                    share_token=token,
+                    recipe_url=f"/recipe?d={urllib.parse.quote(token, safe='')}",
+                )
+            )
             return
 
         self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
@@ -279,16 +402,24 @@ class RecipeRequestHandler(BaseHTTPRequestHandler):
                 author_name=video_data.get("author_name", ""),
             )
             recipe = _build_recipe_payload(structured, video_data)
-            share_token = recipe_parser.encode_recipe_token(recipe)
-            recipe_url = f"/recipe?d={share_token}"
+            recipe_hash = recipe["tiktok_hash"]
+            recipe_url = f"/{recipe_hash}/"
+            json_url = f"/{recipe_hash}.json"
             json_ld = recipe_parser.build_homeview_json_ld(recipe, f"{self._base_url()}{recipe_url}")
+
+            saved_path = write_static_recipe_json(
+                recipe_hash, recipe, json_ld, recipes_dir=self.recipes_dir
+            )
+            app_logger.info("Saved static recipe JSON: %s -> %s", saved_path, json_url)
 
             self._send_json(
                 {
-                    "id": recipe["id"],
+                    "id": recipe_hash,
+                    "tiktok_id": recipe["tiktok_id"],
+                    "tiktok_hash": recipe_hash,
                     "recipe": recipe,
-                    "share_token": share_token,
                     "recipe_url": recipe_url,
+                    "json_url": json_url,
                     "json_ld": json_ld,
                 },
                 status=HTTPStatus.OK,
@@ -296,9 +427,12 @@ class RecipeRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/parse":
-            # Stateless helper for client-side Edit / Re-parse (encodes new share_token)
             body = self._read_json_body()
             mode = str(body.get("mode") or "encode").strip().lower()
+            existing_hash = str(body.get("tiktok_hash") or body.get("id") or "").strip()
+            if not HASH_RE.fullmatch(existing_hash):
+                src = str(body.get("canonical_url") or body.get("source_url") or uuid.uuid4().hex)
+                existing_hash = tiktok_fetcher.hash_tiktok_id(src)
 
             if mode == "reparse":
                 caption = str(body.get("raw_caption") or "")
@@ -314,6 +448,8 @@ class RecipeRequestHandler(BaseHTTPRequestHandler):
                 recipe = _build_recipe_payload(
                     structured,
                     {
+                        "tiktok_id": str(body.get("tiktok_id") or ""),
+                        "tiktok_hash": existing_hash,
                         "source_url": str(body.get("source_url") or ""),
                         "canonical_url": str(body.get("canonical_url") or ""),
                         "author_name": author_name,
@@ -323,7 +459,7 @@ class RecipeRequestHandler(BaseHTTPRequestHandler):
                         "transcript": transcript,
                         "sources_used": [],
                     },
-                    recipe_id=str(body.get("id") or "") or None,
+                    recipe_hash=existing_hash,
                 )
             else:
                 prep_iso = recipe_parser.human_time_to_iso(str(body.get("prep_time") or ""))
@@ -343,7 +479,9 @@ class RecipeRequestHandler(BaseHTTPRequestHandler):
                         cleaned_steps.append({"name": nm, "text": txt})
 
                 recipe = {
-                    "id": str(body.get("id") or uuid.uuid4().hex[:10]),
+                    "id": existing_hash,
+                    "tiktok_id": str(body.get("tiktok_id") or ""),
+                    "tiktok_hash": existing_hash,
                     "source_url": str(body.get("source_url") or ""),
                     "canonical_url": str(body.get("canonical_url") or body.get("source_url") or ""),
                     "author_name": str(body.get("author_name") or ""),
@@ -366,14 +504,16 @@ class RecipeRequestHandler(BaseHTTPRequestHandler):
                     "updated_at": datetime.now(timezone.utc).isoformat(),
                 }
 
-            share_token = recipe_parser.encode_recipe_token(recipe)
-            recipe_url = f"/recipe?d={share_token}"
+            recipe_url = f"/{existing_hash}/"
+            json_url = f"/{existing_hash}.json"
             json_ld = recipe_parser.build_homeview_json_ld(recipe, f"{self._base_url()}{recipe_url}")
+            write_static_recipe_json(existing_hash, recipe, json_ld, recipes_dir=self.recipes_dir)
+
             self._send_json(
                 {
                     "recipe": recipe,
-                    "share_token": share_token,
                     "recipe_url": recipe_url,
+                    "json_url": json_url,
                     "json_ld": json_ld,
                 }
             )
@@ -382,9 +522,17 @@ class RecipeRequestHandler(BaseHTTPRequestHandler):
         self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 
 
-def create_server(host: str = "0.0.0.0", port: int = 8000) -> ThreadingHTTPServer:
-    """Create a configured stateless ThreadingHTTPServer instance."""
-    return ThreadingHTTPServer((host, port), RecipeRequestHandler)
+def create_server(
+    host: str = "0.0.0.0", port: int = 8000, recipes_dir: Optional[str] = None
+) -> ThreadingHTTPServer:
+    """Create a configured ThreadingHTTPServer serving static recipe JSONs."""
+    get_recipes_dir(recipes_dir)
+
+    class BoundHandler(RecipeRequestHandler):
+        pass
+
+    BoundHandler.recipes_dir = recipes_dir
+    return ThreadingHTTPServer((host, port), BoundHandler)
 
 
 def main() -> None:
@@ -392,7 +540,8 @@ def main() -> None:
     log_settings = logger_config.configure_logging()
     host = os.environ.get("HOST", "0.0.0.0")
     port = int(os.environ.get("PORT", "8000"))
-    server = create_server(host=host, port=port)
+    recipes_dir = get_recipes_dir()
+    server = create_server(host=host, port=port, recipes_dir=recipes_dir)
 
     caps = get_capabilities()
     parser_msg = (
@@ -401,7 +550,7 @@ def main() -> None:
         else "Built-in Smart Parser (no GEMINI_API_KEY or OPENAI_API_KEY detected)"
     )
     app_logger.info("TikTok -> Apple HomeView Recipe Server running at http://localhost:%d", port)
-    app_logger.info("Storage: client-side localStorage (no server database)")
+    app_logger.info("Static JSON directory: %s (served at /<hash>.json and /<hash>/)", recipes_dir)
     app_logger.info("Parser: %s", parser_msg)
     app_logger.info("Logging settings: %s", log_settings)
 

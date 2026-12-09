@@ -417,11 +417,14 @@ CLIENT_STORE_JS = """
       } catch (e) {}
     }
 
-    function upsertSavedRecipe(recipe, shareToken) {
+    function upsertSavedRecipe(recipe, meta) {
       const list = loadSavedRecipes();
+      const info = meta || {};
+      const fallbackUrl = recipe && recipe.tiktok_hash ? '/' + recipe.tiktok_hash + '/' : '';
       const entry = Object.assign({}, recipe, {
-        share_token: shareToken,
-        recipe_url: '/recipe?d=' + encodeURIComponent(shareToken),
+        recipe_url: info.recipe_url || fallbackUrl || recipe.recipe_url || '',
+        json_url: info.json_url || (recipe && recipe.tiktok_hash ? '/' + recipe.tiktok_hash + '.json' : '') || recipe.json_url || '',
+        share_token: info.share_token || recipe.share_token || '',
         updated_at: new Date().toISOString(),
       });
       const idx = list.findIndex(item => item && item.id === entry.id);
@@ -571,7 +574,7 @@ def render_home_page(capabilities: Dict[str, Any]) -> str:
       grid.className = 'recipe-grid';
 
       recipes.forEach(r => {{
-        const targetUrl = r.recipe_url || ('/recipe?d=' + encodeURIComponent(r.share_token || ''));
+        const targetUrl = (r.tiktok_hash ? '/' + r.tiktok_hash + '/' : '') || r.recipe_url || ('/recipe?d=' + encodeURIComponent(r.share_token || ''));
         const tile = document.createElement('article');
         tile.className = 'recipe-tile';
 
@@ -695,7 +698,11 @@ def render_home_page(capabilities: Dict[str, Any]) -> str:
           showStatus(data.error || 'Could not fetch this TikTok video.', 'error');
           return;
         }}
-        const saved = upsertSavedRecipe(data.recipe, data.share_token);
+        const saved = upsertSavedRecipe(data.recipe, {{
+          recipe_url: data.recipe_url,
+          json_url: data.json_url,
+          share_token: data.share_token || '',
+        }});
         window.location.href = saved.recipe_url;
       }} catch (err) {{
         showStatus('Network error while fetching recipe. Please try again.', 'error');
@@ -727,12 +734,16 @@ def render_home_page(capabilities: Dict[str, Any]) -> str:
 def render_recipe_page(
     recipe: Dict[str, Any],
     json_ld: Dict[str, Any],
+    json_url: str = "",
+    recipe_url: str = "",
     share_token: str = "",
 ) -> str:
-    """Render a stateless recipe page with server-rendered HomeView Schema.org JSON-LD."""
+    """Render a recipe page with server-rendered HomeView Schema.org JSON-LD."""
     json_ld_script = _safe_json_for_script(json_ld)
     recipe_json_for_js = _safe_json_for_script(recipe)
     token_json_for_js = _safe_json_for_script(share_token)
+    json_url_for_js = _safe_json_for_script(json_url)
+    recipe_url_for_js = _safe_json_for_script(recipe_url)
 
     thumb = _safe_http_url(recipe.get("thumbnail_url", ""))
     author_url = _safe_http_url(recipe.get("author_url", ""))
@@ -961,6 +972,7 @@ def render_recipe_page(
       <a class="pill" href="/">All Recipes</a>
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
         <button type="button" id="schemaBtn" class="pill pill-green">HomeView Schema Ready</button>
+        {f'<a class="pill" href="{_esc(json_url)}" target="_blank" rel="noopener">Static JSON</a>' if json_url else ''}
         <button type="button" id="saveLocalBtn" class="pill" style="display:none;">Save to Browser</button>
         <button type="button" id="copyLinkBtn" class="pill">Copy Link</button>
         <button type="button" id="reparseBtn" class="pill" style="display:none;">Re-parse</button>
@@ -1067,8 +1079,10 @@ def render_recipe_page(
 
     const SERVER_RECIPE = {recipe_json_for_js};
     const SHARE_TOKEN = {token_json_for_js};
+    const JSON_URL = {json_url_for_js};
+    const RECIPE_URL = {recipe_url_for_js};
     const savedList = loadSavedRecipes();
-    const localMatch = savedList.find(item => item && (item.id === SERVER_RECIPE.id || item.share_token === SHARE_TOKEN));
+    const localMatch = savedList.find(item => item && (item.id === SERVER_RECIPE.id || (SHARE_TOKEN && item.share_token === SHARE_TOKEN)));
     const RECIPE = Object.assign({{}}, SERVER_RECIPE, localMatch || {{}});
 
     const STORAGE_KEY = 'tiktok_homeview_checks_' + (RECIPE.id || SHARE_TOKEN.slice(0, 12));
@@ -1088,7 +1102,11 @@ def render_recipe_page(
     if (!localMatch) {{
       saveLocalBtn.style.display = 'inline-flex';
       saveLocalBtn.onclick = () => {{
-        upsertSavedRecipe(RECIPE, SHARE_TOKEN);
+        upsertSavedRecipe(RECIPE, {{
+          recipe_url: RECIPE_URL,
+          json_url: JSON_URL,
+          share_token: SHARE_TOKEN,
+        }});
         saveLocalBtn.textContent = 'Saved';
         setTimeout(() => {{ saveLocalBtn.style.display = 'none'; }}, 1200);
       }};
@@ -1117,7 +1135,11 @@ def render_recipe_page(
           }});
           const data = await res.json();
           if (res.ok && data.recipe_url) {{
-            upsertSavedRecipe(data.recipe, data.share_token);
+            upsertSavedRecipe(data.recipe, {{
+              recipe_url: data.recipe_url,
+              json_url: data.json_url,
+              share_token: data.share_token || '',
+            }});
             window.location.href = data.recipe_url;
           }}
         }} finally {{
@@ -1180,7 +1202,11 @@ def render_recipe_page(
       }});
       const data = await res.json();
       if (res.ok && data.recipe_url) {{
-        upsertSavedRecipe(data.recipe, data.share_token);
+        upsertSavedRecipe(data.recipe, {{
+          recipe_url: data.recipe_url,
+          json_url: data.json_url,
+          share_token: data.share_token || '',
+        }});
         window.location.href = data.recipe_url;
       }}
     }});
