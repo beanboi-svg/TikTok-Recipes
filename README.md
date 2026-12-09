@@ -50,10 +50,3 @@ python3 -m unittest discover -s tests -v
 ```
 
 ---
-
-## Hosting Online for Mom
-
-Because Apple HomeView needs to reach the recipe URL over the network:
-
-- **Home Network (Mac):** Run `python3 app.py` on an always-on Mac and open `http://<your-mac-local-ip>:8000` on Mom's iPhone or HomeView Safari.
-- **Cloud Hosting (Docker):** Deploy the included `Dockerfile` to **Render**, **Railway**, or **Fly.io** (set `PORT=8000`, mount a persistent volume at `/app/data`, and optionally add `GEMINI_API_KEY` / `SUPADATA_API_KEY` from `.env.example`).
