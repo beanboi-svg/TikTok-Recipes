@@ -1,10 +1,18 @@
 """Recipe structuring (LLM + smart heuristic parser) and Schema.org JSON-LD builder."""
 
+import base64
 import json
+import logging
 import os
 import re
+import time
+import urllib.error
 import urllib.request
+import zlib
 from typing import Any, Dict, List, Optional, Tuple
+
+
+llm_logger = logging.getLogger("llm")
 
 
 UNIT_WORDS = (
@@ -853,10 +861,42 @@ def deterministic_parse_recipe(
     }
 
 
+GEMINI_RECIPE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "name": {"type": "STRING"},
+        "description": {"type": "STRING"},
+        "prep_time": {"type": "STRING"},
+        "cook_time": {"type": "STRING"},
+        "total_time": {"type": "STRING"},
+        "recipe_yield": {"type": "STRING"},
+        "category": {"type": "STRING"},
+        "cuisine": {"type": "STRING"},
+        "ingredients": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "instructions": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "name": {"type": "STRING"},
+                    "text": {"type": "STRING"},
+                },
+                "required": ["name", "text"],
+            },
+        },
+    },
+    "required": ["name", "description", "ingredients", "instructions"],
+}
+
+
 def _build_llm_prompt(caption: str, transcript: str, extra_notes: str, author_name: str) -> str:
     return (
         "You extract clean, accurate cooking recipes from TikTok videos for Apple HomeView.\n"
-        "Carefully analyze BOTH the video caption/description and the spoken transcript, and organize them into a structured ingredients list and clear step-by-step cooking instructions.\n"
+        "Carefully analyze BOTH the video caption/description and the spoken transcript.\n"
+        "IMPORTANT: Strip out all casual video commentary, intros/outros, jokes, creator chatter, "
+        "unrelated side remarks (like mentioning tomorrow's video), hashtags, and calls-to-action.\n"
+        "Organize ONLY the actual dish into a clean ingredients list (each with exact quantity + unit + item) "
+        "and clear, concise step-by-step cooking instructions (preserving exact times and temperatures).\n"
         "Return ONLY valid JSON matching this exact schema:\n"
         "{\n"
         '  "name": "Short clean dish title",\n'
@@ -907,37 +947,76 @@ def _normalize_llm_recipe(data: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _parse_llm_json(text: str) -> Dict[str, Any]:
+    """Parse JSON from an LLM response, stripping optional markdown code fences."""
+    cleaned = (text or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    return json.loads(cleaned)
+
+
+def _extract_gemini_text(body: Dict[str, Any]) -> str:
+    """Extract the non-thought text payload from Gemini generateContent JSON."""
+    parts = body["candidates"][0]["content"]["parts"]
+    for part in parts:
+        if isinstance(part, dict) and not part.get("thought") and "text" in part:
+            return str(part["text"])
+    return str(parts[0]["text"])
+
+
 def _call_gemini(prompt: str, api_key: str) -> Optional[Dict[str, Any]]:
-    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/{model}"
-        f":generateContent?key={api_key}"
-    )
+    model = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"
+    thinking_level = os.environ.get("GEMINI_THINKING_LEVEL", "low").strip().upper()
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+    generation_config: Dict[str, Any] = {
+        "responseMimeType": "application/json",
+        "responseSchema": GEMINI_RECIPE_SCHEMA,
+    }
+    if thinking_level in ("LOW", "MEDIUM", "HIGH", "XHIGH") and (
+        "gemini-4" in model or "gemini-3" in model
+    ):
+        generation_config["thinkingConfig"] = {"thinkingLevel": thinking_level}
+
     payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": generation_config,
     }
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=25) as resp:
+    started = time.monotonic()
+    with urllib.request.urlopen(req, timeout=30) as resp:
         body = json.loads(resp.read().decode("utf-8"))
-    text = body["candidates"][0]["content"]["parts"][0]["text"]
-    parsed = _normalize_llm_recipe(json.loads(text))
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    usage = body.get("usageMetadata") or {}
+    llm_logger.info(
+        "Gemini parsed recipe model=%s thinking=%s elapsed_ms=%d prompt_tokens=%s output_tokens=%s",
+        model,
+        thinking_level or "default",
+        elapsed_ms,
+        usage.get("promptTokenCount"),
+        usage.get("candidatesTokenCount"),
+    )
+    text = _extract_gemini_text(body)
+    parsed = _normalize_llm_recipe(_parse_llm_json(text))
     parsed["parser_used"] = f"Gemini ({model})"
     return parsed
 
 
 def _call_openai(prompt: str, api_key: str) -> Optional[Dict[str, Any]]:
-    model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
+    model = os.environ.get("OPENAI_MODEL", "gpt-5-nano").strip() or "gpt-5-nano"
     url = "https://api.openai.com/v1/chat/completions"
     payload = {
         "model": model,
         "response_format": {"type": "json_object"},
-        "temperature": 0.2,
         "messages": [
             {"role": "system", "content": "You output only valid JSON."},
             {"role": "user", "content": prompt},
@@ -952,12 +1031,30 @@ def _call_openai(prompt: str, api_key: str) -> Optional[Dict[str, Any]]:
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=25) as resp:
+    started = time.monotonic()
+    with urllib.request.urlopen(req, timeout=30) as resp:
         body = json.loads(resp.read().decode("utf-8"))
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    usage = body.get("usage") or {}
+    llm_logger.info(
+        "OpenAI parsed recipe model=%s elapsed_ms=%d prompt_tokens=%s output_tokens=%s",
+        model,
+        elapsed_ms,
+        usage.get("prompt_tokens"),
+        usage.get("completion_tokens"),
+    )
     text = body["choices"][0]["message"]["content"]
-    parsed = _normalize_llm_recipe(json.loads(text))
+    parsed = _normalize_llm_recipe(_parse_llm_json(text))
     parsed["parser_used"] = f"OpenAI ({model})"
     return parsed
+
+
+def _log_llm_error(provider: str, exc: Exception) -> None:
+    if isinstance(exc, urllib.error.HTTPError):
+        detail = exc.read().decode("utf-8", errors="replace")[:400]
+        llm_logger.error("%s API HTTP %s: %s", provider, exc.code, detail)
+    else:
+        llm_logger.error("%s API call failed: %s", provider, exc)
 
 
 def parse_recipe(
@@ -976,8 +1073,8 @@ def parse_recipe(
                 result = _call_gemini(prompt, gemini_key)
                 if result:
                     return result
-            except Exception:
-                pass
+            except Exception as exc:
+                _log_llm_error("Gemini", exc)
 
         openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
         if openai_key:
@@ -985,9 +1082,10 @@ def parse_recipe(
                 result = _call_openai(prompt, openai_key)
                 if result:
                     return result
-            except Exception:
-                pass
+            except Exception as exc:
+                _log_llm_error("OpenAI", exc)
 
+    llm_logger.info("Using deterministic fallback parser")
     return deterministic_parse_recipe(
         caption=caption,
         transcript=transcript,
@@ -1054,3 +1152,73 @@ def build_homeview_json_ld(recipe: Dict[str, Any], page_url: str) -> Dict[str, A
             json_ld["recipeInstructions"].append(step_obj)
 
     return json_ld
+
+
+SHARE_TOKEN_FIELDS = (
+    "id",
+    "source_url",
+    "canonical_url",
+    "author_name",
+    "author_url",
+    "thumbnail_url",
+    "name",
+    "description",
+    "prep_time",
+    "cook_time",
+    "total_time",
+    "recipe_yield",
+    "category",
+    "cuisine",
+    "ingredients",
+    "instructions",
+    "extraction_source",
+    "created_at",
+)
+
+
+def encode_recipe_token(recipe: Dict[str, Any]) -> str:
+    """Encode a recipe dictionary into a compact URL-safe compressed token (no DB required)."""
+    compact = {k: recipe[k] for k in SHARE_TOKEN_FIELDS if recipe.get(k)}
+    raw_bytes = json.dumps(compact, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    compressed = zlib.compress(raw_bytes, level=9)
+    return base64.urlsafe_b64encode(compressed).decode("ascii").rstrip("=")
+
+
+def decode_recipe_token(token: str) -> Optional[Dict[str, Any]]:
+    """Decode a recipe token from ?d=... back into a normalized recipe dict."""
+    cleaned = (token or "").strip()
+    if not cleaned or len(cleaned) > 16000:
+        return None
+    try:
+        padding = "=" * (-len(cleaned) % 4)
+        compressed = base64.urlsafe_b64decode(cleaned + padding)
+        raw_bytes = zlib.decompress(compressed, bufsize=65536)
+        if len(raw_bytes) > 65536:
+            return None
+        data = json.loads(raw_bytes.decode("utf-8"))
+        if not isinstance(data, dict) or not data.get("name"):
+            return None
+        return {
+            "id": str(data.get("id") or ""),
+            "source_url": str(data.get("source_url") or ""),
+            "canonical_url": str(data.get("canonical_url") or data.get("source_url") or ""),
+            "author_name": str(data.get("author_name") or ""),
+            "author_url": str(data.get("author_url") or ""),
+            "thumbnail_url": str(data.get("thumbnail_url") or ""),
+            "name": str(data.get("name") or "TikTok Recipe"),
+            "description": str(data.get("description") or ""),
+            "prep_time": str(data.get("prep_time") or ""),
+            "cook_time": str(data.get("cook_time") or ""),
+            "total_time": str(data.get("total_time") or ""),
+            "recipe_yield": str(data.get("recipe_yield") or ""),
+            "category": str(data.get("category") or ""),
+            "cuisine": str(data.get("cuisine") or ""),
+            "ingredients": list(data.get("ingredients") or []),
+            "instructions": list(data.get("instructions") or []),
+            "raw_caption": "",
+            "raw_transcript": "",
+            "extraction_source": str(data.get("extraction_source") or ""),
+            "created_at": str(data.get("created_at") or ""),
+        }
+    except Exception:
+        return None

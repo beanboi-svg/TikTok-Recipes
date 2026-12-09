@@ -12,6 +12,7 @@ transcript APIs or yt-dlp when available:
 import html
 import http.cookiejar
 import json
+import logging
 import os
 import re
 import shutil
@@ -21,6 +22,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
+
+
+logger = logging.getLogger("tiktok")
 
 
 BROWSER_USER_AGENT = (
@@ -428,6 +432,7 @@ def fetch_tiktok_video(raw_url: str) -> Dict[str, Any]:
     """Fetch combined metadata, caption, and spoken transcript for a TikTok video URL."""
     validated_url = validate_tiktok_url(raw_url)
     canonical_url = resolve_canonical_url(validated_url)
+    logger.info("Fetching TikTok URL: %s", canonical_url)
 
     sources_used: List[str] = []
     warnings: List[str] = []
@@ -447,7 +452,9 @@ def fetch_tiktok_video(raw_url: str) -> Dict[str, Any]:
         author_url = oembed.get("author_url", "")
         thumbnail_url = oembed.get("thumbnail_url", "")
         sources_used.append("TikTok oEmbed API")
-    except Exception:
+        logger.debug("oEmbed fetched caption_len=%d author=%s", len(caption), author_name)
+    except Exception as exc:
+        logger.warning("TikTok oEmbed failed for %s: %s", canonical_url, exc)
         warnings.append("TikTok oEmbed endpoint was unavailable for this link.")
 
     # Layer 2: Direct page rehydration JSON + native WebVTT subtitles
@@ -467,7 +474,13 @@ def fetch_tiktok_video(raw_url: str) -> Dict[str, Any]:
             sources_used.append("TikTok Native Subtitles")
         elif page_data.get("description"):
             sources_used.append("TikTok Page Metadata")
-    except Exception:
+        logger.debug(
+            "Page scrape done desc_len=%d transcript_len=%d",
+            len(page_data.get("description", "")),
+            len(transcript),
+        )
+    except Exception as exc:
+        logger.warning("TikTok page scrape failed for %s: %s", canonical_url, exc)
         warnings.append("Direct TikTok page metadata could not be scraped.")
 
     # Layer 3: yt-dlp fallback if caption or transcript is still missing
@@ -484,8 +497,9 @@ def fetch_tiktok_video(raw_url: str) -> Dict[str, Any]:
                 if not thumbnail_url and yt_data.get("thumbnail_url"):
                     thumbnail_url = yt_data["thumbnail_url"]
                 sources_used.append("yt-dlp")
-        except Exception:
-            pass
+                logger.debug("yt-dlp fallback succeeded transcript_len=%d", len(transcript))
+        except Exception as exc:
+            logger.warning("yt-dlp fallback failed: %s", exc)
 
     # Layer 4: Optional third-party transcript API when spoken transcript is still missing
     if not transcript and (
@@ -495,6 +509,14 @@ def fetch_tiktok_video(raw_url: str) -> Dict[str, Any]:
         if ext_transcript:
             transcript = ext_transcript
             sources_used.append("Third-Party Transcript API")
+            logger.debug("Third-party transcript fetched len=%d", len(transcript))
+
+    logger.info(
+        "TikTok fetch complete sources=%s caption_len=%d transcript_len=%d",
+        sources_used,
+        len(caption),
+        len(transcript),
+    )
 
     return {
         "source_url": raw_url.strip(),

@@ -1,8 +1,8 @@
-"""Server-rendered HTML templates for fetching TikTok recipes and rendering Schema.org JSON-LD for Apple HomeView."""
+"""Server-rendered HTML templates for client-side saved recipes and Apple HomeView JSON-LD."""
 
 import html
 import json
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 from recipe_parser import parse_iso_duration_to_human
 
@@ -303,10 +303,18 @@ textarea.notes-input:focus {
   border: 1px solid #d5e5fa;
 }
 
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
 .section-heading {
   font-size: 1.2rem;
   font-weight: 600;
-  margin: 0 0 16px;
+  margin: 0;
 }
 
 .recipe-grid {
@@ -365,6 +373,13 @@ textarea.notes-input:focus {
   color: var(--muted);
 }
 
+.recipe-tile-actions {
+  margin-top: auto;
+  padding-top: 10px;
+  display: flex;
+  gap: 8px;
+}
+
 .muted {
   color: var(--muted);
 }
@@ -383,59 +398,71 @@ textarea.notes-input:focus {
 """
 
 
-def render_home_page(recipes: List[Dict[str, Any]], capabilities: Dict[str, bool]) -> str:
-    """Render the TikTok link paste page and saved recipe list."""
-    cards_html = []
-    for r in recipes:
-        thumb = _safe_http_url(r.get("thumbnail_url", ""))
-        if thumb:
-            thumb_html = (
-                f'<img class="recipe-thumb" src="{_esc(thumb)}" '
-                f'alt="{_esc(r["name"])}" loading="lazy">'
-            )
-        else:
-            thumb_html = '<div class="recipe-thumb">Recipe</div>'
+CLIENT_STORE_JS = """
+    const STORE_KEY = 'homeview_recipes_v1';
 
-        meta_bits = []
-        total_human = parse_iso_duration_to_human(r.get("total_time", "")) or parse_iso_duration_to_human(
-            r.get("cook_time", "")
-        )
-        if total_human:
-            meta_bits.append(_esc(total_human))
-        if r.get("recipe_yield"):
-            meta_bits.append(_esc(r["recipe_yield"]))
-        if r.get("author_name"):
-            meta_bits.append(_esc(r["author_name"]))
-        meta_html = " &middot; ".join(meta_bits)
+    function loadSavedRecipes() {
+      try {
+        const raw = localStorage.getItem(STORE_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (e) {
+        return [];
+      }
+    }
 
-        cards_html.append(
-            f"""
-            <article class="recipe-tile">
-              <a href="/recipe/{_esc(r['id'])}">{thumb_html}</a>
-              <div class="recipe-tile-body">
-                <a href="/recipe/{_esc(r['id'])}">
-                  <h3 class="recipe-tile-title">{_esc(r['name'])}</h3>
-                </a>
-                <div class="recipe-meta-row">{meta_html}</div>
-                <div style="margin-top:auto;padding-top:10px;">
-                  <a class="btn btn-primary" style="width:100%;padding:9px 14px;font-size:0.88rem;" href="/recipe/{_esc(r['id'])}">Open Recipe</a>
-                </div>
-              </div>
-            </article>
-            """
-        )
+    function persistSavedRecipes(list) {
+      try {
+        localStorage.setItem(STORE_KEY, JSON.stringify(list));
+      } catch (e) {}
+    }
 
-    library_section = (
-        f'<div class="recipe-grid">{"".join(cards_html)}</div>'
-        if cards_html
-        else """
-        <div class="card" style="text-align:center;color:var(--muted);padding:36px;">
-          No saved recipes yet. Paste a TikTok link above to get started.
-        </div>
-        """
-    )
+    function upsertSavedRecipe(recipe, shareToken) {
+      const list = loadSavedRecipes();
+      const entry = Object.assign({}, recipe, {
+        share_token: shareToken,
+        recipe_url: '/recipe?d=' + encodeURIComponent(shareToken),
+        updated_at: new Date().toISOString(),
+      });
+      const idx = list.findIndex(item => item && item.id === entry.id);
+      if (idx >= 0) {
+        list[idx] = entry;
+      } else {
+        list.unshift(entry);
+      }
+      persistSavedRecipes(list);
+      return entry;
+    }
 
-    parser_label = "AI Parser" if capabilities.get("llm") else "Smart Parser"
+    function removeSavedRecipe(id) {
+      const list = loadSavedRecipes().filter(item => item && item.id !== id);
+      persistSavedRecipes(list);
+    }
+
+    function formatIsoToHumanClient(iso) {
+      if (!iso) return '';
+      const m = /^PT(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?$/i.exec(iso.trim());
+      if (!m) return iso;
+      const h = parseInt(m[1] || '0', 10);
+      const mins = parseInt(m[2] || '0', 10);
+      const secs = parseInt(m[3] || '0', 10);
+      const parts = [];
+      if (h) parts.push(h + ' hr');
+      if (mins) parts.push(mins + ' min');
+      if (secs && !h && !mins) parts.push(secs + ' sec');
+      return parts.join(' ');
+    }
+"""
+
+
+def render_home_page(capabilities: Dict[str, Any]) -> str:
+    """Render the TikTok link paste page with client-side localStorage recipe library."""
+    provider = capabilities.get("llm_provider") or ""
+    model = capabilities.get("llm_model") or ""
+    if capabilities.get("llm"):
+        parser_label = f"AI Parser ({provider}: {model})" if model else f"AI Parser ({provider})"
+    else:
+        parser_label = "Smart Parser (No API Key)"
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -458,8 +485,8 @@ def render_home_page(recipes: List[Dict[str, Any]], capabilities: Dict[str, bool
     <section class="card hero">
       <h1>TikTok recipes, formatted for HomeView.</h1>
       <p>
-        Paste a TikTok video link to extract ingredients and instructions with Schema.org
-        markup so Apple HomeView can render the recipe natively.
+        Paste a TikTok video link to strip commentary, organize ingredients and steps, and
+        render Schema.org markup for Apple HomeView. Saved recipes stay in this browser.
       </p>
 
       <form id="fetchForm" class="url-form">
@@ -499,12 +526,17 @@ def render_home_page(recipes: List[Dict[str, Any]], capabilities: Dict[str, bool
     </section>
 
     <section>
-      <h2 class="section-heading">Saved Recipes ({len(recipes)})</h2>
-      {library_section}
+      <div class="section-header">
+        <h2 id="savedHeading" class="section-heading">Saved Recipes (0)</h2>
+        <button type="button" id="clearAllBtn" class="link-btn" style="display:none;">Clear All</button>
+      </div>
+      <div id="savedRecipesContainer"></div>
     </section>
   </div>
 
   <script>
+    {CLIENT_STORE_JS}
+
     const form = document.getElementById('fetchForm');
     const urlInput = document.getElementById('tiktokUrl');
     const extraNotes = document.getElementById('extraNotes');
@@ -514,6 +546,113 @@ def render_home_page(recipes: List[Dict[str, Any]], capabilities: Dict[str, bool
     const pasteBtn = document.getElementById('pasteBtn');
     const sampleBtn = document.getElementById('sampleBtn');
     const banner = document.getElementById('statusBanner');
+    const savedHeading = document.getElementById('savedHeading');
+    const savedContainer = document.getElementById('savedRecipesContainer');
+    const clearAllBtn = document.getElementById('clearAllBtn');
+
+    function renderSavedLibrary() {{
+      const recipes = loadSavedRecipes();
+      savedHeading.textContent = 'Saved Recipes (' + recipes.length + ')';
+      clearAllBtn.style.display = recipes.length ? 'inline-block' : 'none';
+      savedContainer.innerHTML = '';
+
+      if (!recipes.length) {{
+        const empty = document.createElement('div');
+        empty.className = 'card';
+        empty.style.textAlign = 'center';
+        empty.style.color = 'var(--muted)';
+        empty.style.padding = '36px';
+        empty.textContent = 'No saved recipes yet in this browser. Paste a TikTok link above to get started.';
+        savedContainer.appendChild(empty);
+        return;
+      }}
+
+      const grid = document.createElement('div');
+      grid.className = 'recipe-grid';
+
+      recipes.forEach(r => {{
+        const targetUrl = r.recipe_url || ('/recipe?d=' + encodeURIComponent(r.share_token || ''));
+        const tile = document.createElement('article');
+        tile.className = 'recipe-tile';
+
+        const thumbLink = document.createElement('a');
+        thumbLink.href = targetUrl;
+        if (r.thumbnail_url && /^https?:\\/\\//i.test(r.thumbnail_url)) {{
+          const img = document.createElement('img');
+          img.className = 'recipe-thumb';
+          img.src = r.thumbnail_url;
+          img.alt = r.name || 'Recipe';
+          img.loading = 'lazy';
+          thumbLink.appendChild(img);
+        }} else {{
+          const ph = document.createElement('div');
+          ph.className = 'recipe-thumb';
+          ph.textContent = 'Recipe';
+          thumbLink.appendChild(ph);
+        }}
+        tile.appendChild(thumbLink);
+
+        const body = document.createElement('div');
+        body.className = 'recipe-tile-body';
+
+        const titleLink = document.createElement('a');
+        titleLink.href = targetUrl;
+        const h3 = document.createElement('h3');
+        h3.className = 'recipe-tile-title';
+        h3.textContent = r.name || 'Untitled Recipe';
+        titleLink.appendChild(h3);
+        body.appendChild(titleLink);
+
+        const metaBits = [];
+        const timeStr = formatIsoToHumanClient(r.total_time || r.cook_time || '');
+        if (timeStr) metaBits.push(timeStr);
+        if (r.recipe_yield) metaBits.push(r.recipe_yield);
+        if (r.author_name) metaBits.push(r.author_name);
+
+        if (metaBits.length) {{
+          const metaRow = document.createElement('div');
+          metaRow.className = 'recipe-meta-row';
+          metaRow.textContent = metaBits.join(' \u00b7 ');
+          body.appendChild(metaRow);
+        }}
+
+        const actions = document.createElement('div');
+        actions.className = 'recipe-tile-actions';
+
+        const openLink = document.createElement('a');
+        openLink.className = 'btn btn-primary';
+        openLink.style.flex = '1';
+        openLink.style.padding = '9px 14px';
+        openLink.style.fontSize = '0.88rem';
+        openLink.href = targetUrl;
+        openLink.textContent = 'Open Recipe';
+        actions.appendChild(openLink);
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn btn-secondary';
+        delBtn.style.padding = '9px 14px';
+        delBtn.style.fontSize = '0.88rem';
+        delBtn.textContent = 'Remove';
+        delBtn.onclick = () => {{
+          removeSavedRecipe(r.id);
+          renderSavedLibrary();
+        }};
+        actions.appendChild(delBtn);
+
+        body.appendChild(actions);
+        tile.appendChild(body);
+        grid.appendChild(tile);
+      }});
+
+      savedContainer.appendChild(grid);
+    }}
+
+    clearAllBtn.addEventListener('click', () => {{
+      if (!confirm('Remove all saved recipes from this browser?')) return;
+      persistSavedRecipes([]);
+      renderSavedLibrary();
+    }});
 
     toggleNotesBtn.addEventListener('click', () => {{
       const open = notesWrap.style.display === 'none';
@@ -556,7 +695,8 @@ def render_home_page(recipes: List[Dict[str, Any]], capabilities: Dict[str, bool
           showStatus(data.error || 'Could not fetch this TikTok video.', 'error');
           return;
         }}
-        window.location.href = '/recipe/' + encodeURIComponent(data.id);
+        const saved = upsertSavedRecipe(data.recipe, data.share_token);
+        window.location.href = saved.recipe_url;
       }} catch (err) {{
         showStatus('Network error while fetching recipe. Please try again.', 'error');
       }} finally {{
@@ -576,6 +716,8 @@ def render_home_page(recipes: List[Dict[str, Any]], capabilities: Dict[str, bool
     sampleBtn.addEventListener('click', () => {{
       submitFetch({{ sample: true }});
     }});
+
+    renderSavedLibrary();
   </script>
 </body>
 </html>
@@ -585,12 +727,12 @@ def render_home_page(recipes: List[Dict[str, Any]], capabilities: Dict[str, bool
 def render_recipe_page(
     recipe: Dict[str, Any],
     json_ld: Dict[str, Any],
-    cook_mode_default: bool = False,
+    share_token: str = "",
 ) -> str:
-    """Render a persistent recipe page with server-rendered HomeView Schema.org JSON-LD."""
-    del cook_mode_default
+    """Render a stateless recipe page with server-rendered HomeView Schema.org JSON-LD."""
     json_ld_script = _safe_json_for_script(json_ld)
     recipe_json_for_js = _safe_json_for_script(recipe)
+    token_json_for_js = _safe_json_for_script(share_token)
 
     thumb = _safe_http_url(recipe.get("thumbnail_url", ""))
     author_url = _safe_http_url(recipe.get("author_url", ""))
@@ -819,10 +961,11 @@ def render_recipe_page(
       <a class="pill" href="/">All Recipes</a>
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
         <button type="button" id="schemaBtn" class="pill pill-green">HomeView Schema Ready</button>
+        <button type="button" id="saveLocalBtn" class="pill" style="display:none;">Save to Browser</button>
         <button type="button" id="copyLinkBtn" class="pill">Copy Link</button>
-        {('<button type="button" id="reparseBtn" class="pill">Re-parse</button>' if (recipe.get('raw_caption') or recipe.get('raw_transcript')) else '')}
+        <button type="button" id="reparseBtn" class="pill" style="display:none;">Re-parse</button>
         <button type="button" id="editBtn" class="pill">Edit</button>
-        <button type="button" id="deleteBtn" class="pill">Delete</button>
+        <button type="button" id="deleteBtn" class="pill">Remove</button>
       </div>
     </header>
 
@@ -853,13 +996,17 @@ def render_recipe_page(
       </section>
     </div>
 
-    {(
-        '<details class="card" style="margin-top:20px;">'
-        '<summary style="cursor:pointer;font-weight:600;font-size:0.92rem;">Source Caption and Transcript</summary>'
-        + (f'<h4 style="margin-bottom:6px;">Video Caption</h4><pre style="white-space:pre-wrap;font-family:inherit;color:var(--muted);margin-top:0;">{_esc(recipe["raw_caption"])}</pre>' if recipe.get("raw_caption") else '')
-        + (f'<h4 style="margin-bottom:6px;">Spoken Transcript</h4><pre style="white-space:pre-wrap;font-family:inherit;color:var(--muted);margin-top:0;">{_esc(recipe["raw_transcript"])}</pre>' if recipe.get("raw_transcript") else '')
-        + '</details>'
-    ) if (recipe.get("raw_caption") or recipe.get("raw_transcript")) else ''}
+    <details id="rawSourceDetails" class="card" style="margin-top:20px;display:none;">
+      <summary style="cursor:pointer;font-weight:600;font-size:0.92rem;">Source Caption and Transcript</summary>
+      <div id="rawCaptionWrap" style="display:none;margin-top:12px;">
+        <h4 style="margin-bottom:6px;">Video Caption</h4>
+        <pre id="rawCaptionPre" style="white-space:pre-wrap;font-family:inherit;color:var(--muted);margin-top:0;"></pre>
+      </div>
+      <div id="rawTranscriptWrap" style="display:none;margin-top:12px;">
+        <h4 style="margin-bottom:6px;">Spoken Transcript</h4>
+        <pre id="rawTranscriptPre" style="white-space:pre-wrap;font-family:inherit;color:var(--muted);margin-top:0;"></pre>
+      </div>
+    </details>
   </div>
 
   <!-- Edit Modal -->
@@ -916,9 +1063,15 @@ def render_recipe_page(
   </dialog>
 
   <script>
-    const RECIPE = {recipe_json_for_js};
-    const STORAGE_KEY = 'tiktok_homeview_checks_' + RECIPE.id;
+    {CLIENT_STORE_JS}
 
+    const SERVER_RECIPE = {recipe_json_for_js};
+    const SHARE_TOKEN = {token_json_for_js};
+    const savedList = loadSavedRecipes();
+    const localMatch = savedList.find(item => item && (item.id === SERVER_RECIPE.id || item.share_token === SHARE_TOKEN));
+    const RECIPE = Object.assign({{}}, SERVER_RECIPE, localMatch || {{}});
+
+    const STORAGE_KEY = 'tiktok_homeview_checks_' + (RECIPE.id || SHARE_TOKEN.slice(0, 12));
     const checks = document.querySelectorAll('.ing-check');
     let savedChecks = {{}};
     try {{ savedChecks = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{{}}'); }} catch (e) {{}}
@@ -930,6 +1083,49 @@ def render_recipe_page(
         localStorage.setItem(STORAGE_KEY, JSON.stringify(savedChecks));
       }});
     }});
+
+    const saveLocalBtn = document.getElementById('saveLocalBtn');
+    if (!localMatch) {{
+      saveLocalBtn.style.display = 'inline-flex';
+      saveLocalBtn.onclick = () => {{
+        upsertSavedRecipe(RECIPE, SHARE_TOKEN);
+        saveLocalBtn.textContent = 'Saved';
+        setTimeout(() => {{ saveLocalBtn.style.display = 'none'; }}, 1200);
+      }};
+    }}
+
+    const reparseBtn = document.getElementById('reparseBtn');
+    if (RECIPE.raw_caption || RECIPE.raw_transcript) {{
+      document.getElementById('rawSourceDetails').style.display = 'block';
+      if (RECIPE.raw_caption) {{
+        document.getElementById('rawCaptionWrap').style.display = 'block';
+        document.getElementById('rawCaptionPre').textContent = RECIPE.raw_caption;
+      }}
+      if (RECIPE.raw_transcript) {{
+        document.getElementById('rawTranscriptWrap').style.display = 'block';
+        document.getElementById('rawTranscriptPre').textContent = RECIPE.raw_transcript;
+      }}
+      reparseBtn.style.display = 'inline-flex';
+      reparseBtn.onclick = async () => {{
+        reparseBtn.disabled = true;
+        reparseBtn.textContent = 'Parsing...';
+        try {{
+          const res = await fetch('/api/parse', {{
+            method: 'POST',
+            headers: {{ 'Content-Type': 'application/json' }},
+            body: JSON.stringify(Object.assign({{}}, RECIPE, {{ mode: 'reparse' }})),
+          }});
+          const data = await res.json();
+          if (res.ok && data.recipe_url) {{
+            upsertSavedRecipe(data.recipe, data.share_token);
+            window.location.href = data.recipe_url;
+          }}
+        }} finally {{
+          reparseBtn.disabled = false;
+          reparseBtn.textContent = 'Re-parse';
+        }}
+      }};
+    }}
 
     document.getElementById('copyLinkBtn').onclick = async (e) => {{
       try {{
@@ -966,50 +1162,34 @@ def render_recipe_page(
         .split('\\n').map(x => x.trim()).filter(Boolean)
         .map((txt, idx) => ({{ name: 'Step ' + (idx + 1), text: txt }}));
 
-      const res = await fetch('/api/recipes/' + encodeURIComponent(RECIPE.id), {{
-        method: 'PUT',
-        headers: {{ 'Content-Type': 'application/json' }},
-        body: JSON.stringify({{
-          name: document.getElementById('editName').value.trim(),
-          description: document.getElementById('editDesc').value.trim(),
-          prep_time: document.getElementById('editPrep').value.trim(),
-          cook_time: document.getElementById('editCook').value.trim(),
-          recipe_yield: document.getElementById('editYield').value.trim(),
-          ingredients,
-          instructions,
-        }}),
+      const payload = Object.assign({{}}, RECIPE, {{
+        mode: 'encode',
+        name: document.getElementById('editName').value.trim(),
+        description: document.getElementById('editDesc').value.trim(),
+        prep_time: document.getElementById('editPrep').value.trim(),
+        cook_time: document.getElementById('editCook').value.trim(),
+        recipe_yield: document.getElementById('editYield').value.trim(),
+        ingredients,
+        instructions,
       }});
-      if (res.ok) {{
-        window.location.reload();
+
+      const res = await fetch('/api/parse', {{
+        method: 'POST',
+        headers: {{ 'Content-Type': 'application/json' }},
+        body: JSON.stringify(payload),
+      }});
+      const data = await res.json();
+      if (res.ok && data.recipe_url) {{
+        upsertSavedRecipe(data.recipe, data.share_token);
+        window.location.href = data.recipe_url;
       }}
     }});
 
-    document.getElementById('deleteBtn').onclick = async () => {{
-      if (!confirm('Delete this recipe?')) return;
-      const res = await fetch('/api/recipes/' + encodeURIComponent(RECIPE.id), {{
-        method: 'DELETE',
-      }});
-      if (res.ok) window.location.href = '/';
+    document.getElementById('deleteBtn').onclick = () => {{
+      if (!confirm('Remove this recipe from your browser?')) return;
+      removeSavedRecipe(RECIPE.id);
+      window.location.href = '/';
     }};
-
-    const reparseBtn = document.getElementById('reparseBtn');
-    if (reparseBtn) {{
-      reparseBtn.onclick = async () => {{
-        reparseBtn.disabled = true;
-        reparseBtn.textContent = 'Parsing...';
-        try {{
-          const res = await fetch('/api/recipes/' + encodeURIComponent(RECIPE.id) + '/reparse', {{
-            method: 'POST',
-            headers: {{ 'Content-Type': 'application/json' }},
-            body: JSON.stringify({{}}),
-          }});
-          if (res.ok) window.location.reload();
-        }} finally {{
-          reparseBtn.disabled = false;
-          reparseBtn.textContent = 'Re-parse';
-        }}
-      }};
-    }}
   </script>
 </body>
 </html>

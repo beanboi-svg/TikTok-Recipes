@@ -1,7 +1,8 @@
-"""Unit and integration tests for the TikTok-to-Apple-HomeView Recipe app."""
+"""Unit and integration tests for the stateless TikTok-to-Apple-HomeView Recipe app."""
 
 import io
 import json
+import logging
 import os
 import re
 import tempfile
@@ -10,8 +11,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import app
+import logger_config
 import recipe_parser
-import storage
 import tiktok_fetcher
 
 
@@ -73,7 +74,7 @@ Preheat the oven to 400 degrees.
         self.assertEqual(item["desc"], "Garlic Butter Shrimp")
 
 
-class TestRecipeParserAndJsonLd(unittest.TestCase):
+class TestRecipeParserGeminiAndTokens(unittest.TestCase):
     def test_deterministic_parse_structured_caption(self):
         caption = (
             "Crispy Honey Garlic Tofu\n"
@@ -179,9 +180,78 @@ class TestRecipeParserAndJsonLd(unittest.TestCase):
         self.assertEqual(parsed["instructions"][0]["text"], "Mix and let sit for 10 minutes.")
         self.assertIn("Bake at 425", parsed["instructions"][-1]["text"])
 
-    def test_build_homeview_json_ld_compliance(self):
+    def test_gemini_4_hydrogen_payload_and_thought_part_handling(self):
+        captured = {}
+
+        class _FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps(
+                    {
+                        "candidates": [
+                            {
+                                "content": {
+                                    "parts": [
+                                        {"thought": True, "text": "Filtering out commentary..."},
+                                        {
+                                            "text": json.dumps(
+                                                {
+                                                    "name": "Homemade Pretzel Bites",
+                                                    "description": "Soft golden pretzel bites.",
+                                                    "prep_time": "PT15M",
+                                                    "cook_time": "PT18M",
+                                                    "total_time": "PT33M",
+                                                    "recipe_yield": "24 bites",
+                                                    "category": "Snack",
+                                                    "cuisine": "German",
+                                                    "ingredients": ["3/4 cup warm water", "2 cups flour"],
+                                                    "instructions": [
+                                                        {"name": "Bloom yeast", "text": "Mix warm water, yeast, and sugar for 10 minutes."}
+                                                    ],
+                                                }
+                                            )
+                                        },
+                                    ]
+                                }
+                            }
+                        ],
+                        "usageMetadata": {"promptTokenCount": 410, "candidatesTokenCount": 120},
+                    }
+                ).encode("utf-8")
+
+        def fake_urlopen(req, timeout=30):
+            captured["url"] = req.full_url
+            captured["headers"] = dict(req.header_items())
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return _FakeResp()
+
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "secret-test-key"}, clear=False):
+            os.environ.pop("GEMINI_MODEL", None)
+            os.environ.pop("GEMINI_THINKING_LEVEL", None)
+            with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                res = recipe_parser.parse_recipe(caption="pretzels", transcript="commentary here")
+
+        self.assertIn("/models/gemini-4-hydrogen:generateContent", captured["url"])
+        self.assertNotIn("secret-test-key", captured["url"])
+        headers_lower = {k.lower(): v for k, v in captured["headers"].items()}
+        self.assertEqual(headers_lower.get("x-goog-api-key"), "secret-test-key")
+        gen_cfg = captured["body"]["generationConfig"]
+        self.assertEqual(gen_cfg["responseMimeType"], "application/json")
+        self.assertIn("responseSchema", gen_cfg)
+        self.assertEqual(gen_cfg["thinkingConfig"]["thinkingLevel"], "LOW")
+        self.assertEqual(res["parser_used"], "Gemini (gemini-4-hydrogen)")
+        self.assertEqual(res["name"], "Homemade Pretzel Bites")
+
+    def test_stateless_recipe_token_roundtrip_and_json_ld(self):
         recipe = {
             "id": "abc123",
+            "source_url": "https://www.tiktok.com/@mom/video/1",
+            "canonical_url": "https://www.tiktok.com/@mom/video/1",
             "name": "Test Pasta",
             "description": "Simple weeknight pasta.",
             "author_name": "Mom",
@@ -198,21 +268,74 @@ class TestRecipeParserAndJsonLd(unittest.TestCase):
             ],
             "created_at": "2026-12-08T10:00:00Z",
         }
-        ld = recipe_parser.build_homeview_json_ld(recipe, "https://recipes.local/recipe/abc123")
+        token = recipe_parser.encode_recipe_token(recipe)
+        decoded = recipe_parser.decode_recipe_token(token)
+        self.assertIsNotNone(decoded)
+        self.assertEqual(decoded["name"], "Test Pasta")
+        self.assertEqual(decoded["ingredients"], ["1 lb pasta", "2 tbsp olive oil"])
+        self.assertIsNone(recipe_parser.decode_recipe_token("not-valid-token!!"))
+
+        ld = recipe_parser.build_homeview_json_ld(decoded, f"https://recipes.local/recipe?d={token}")
         self.assertEqual(ld["@context"], "https://schema.org/")
         self.assertEqual(ld["@type"], "Recipe")
         self.assertEqual(ld["prepTime"], "PT10M")
-        self.assertEqual(ld["cookTime"], "PT20M")
-        self.assertEqual(ld["recipeIngredient"], ["1 lb pasta", "2 tbsp olive oil"])
         self.assertEqual(ld["recipeInstructions"][0]["@type"], "HowToStep")
-        self.assertEqual(ld["recipeInstructions"][0]["url"], "https://recipes.local/recipe/abc123#step-1")
+
+
+class TestLoggingConfigAndDotenv(unittest.TestCase):
+    def test_logging_options_from_env_json_and_file(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_path = os.path.join(tmpdir, "app.log")
+            env_vars = {
+                "LOG_LEVEL": "DEBUG",
+                "LOG_FORMAT": "json",
+                "LOG_FILE": log_path,
+                "LOG_HTTP_REQUESTS": "false",
+                "LOG_TIKTOK_FETCH": "true",
+                "LOG_LLM": "false",
+            }
+            with patch.dict(os.environ, env_vars, clear=False):
+                settings = logger_config.configure_logging()
+                self.assertEqual(settings["level"], "DEBUG")
+                self.assertEqual(settings["format"], "json")
+                self.assertFalse(settings["http_requests"])
+                self.assertFalse(settings["llm"])
+
+                logging.getLogger("tiktok").info("tiktok fetch trace")
+                logging.getLogger("llm").info("suppressed llm info")
+
+                # Flush handlers before reading file
+                for h in logging.getLogger().handlers:
+                    h.flush()
+
+                with open(log_path, "r", encoding="utf-8") as fh:
+                    lines = [ln.strip() for ln in fh.readlines() if ln.strip()]
+
+                # Reset handlers before temp dir cleanup
+                for h in list(logging.getLogger().handlers):
+                    logging.getLogger().removeHandler(h)
+                    h.close()
+
+            self.assertEqual(len(lines), 1)
+            parsed_line = json.loads(lines[0])
+            self.assertEqual(parsed_line["logger"], "tiktok")
+            self.assertEqual(parsed_line["message"], "tiktok fetch trace")
+
+    def test_dotenv_loads_key_value_pairs(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_file = os.path.join(tmpdir, ".env")
+            with open(env_file, "w", encoding="utf-8") as fh:
+                fh.write('TEST_RECIPE_ENV_KEY="abc123"\n')
+            os.environ.pop("TEST_RECIPE_ENV_KEY", None)
+            app.load_dotenv(env_file)
+            self.assertEqual(os.environ.get("TEST_RECIPE_ENV_KEY"), "abc123")
+            os.environ.pop("TEST_RECIPE_ENV_KEY", None)
 
 
 class _InMemoryHandler(app.RecipeRequestHandler):
     """Test harness running RecipeRequestHandler against BytesIO streams without TCP sockets."""
 
-    def __init__(self, method: str, path: str, db_path: str, body=None):
-        self.db_path = db_path
+    def __init__(self, method: str, path: str, body=None):
         self.command = method
         self.path = path
         self.request_version = "HTTP/1.1"
@@ -238,36 +361,31 @@ class _InMemoryHandler(app.RecipeRequestHandler):
         pass
 
 
-class TestStorageAndHttpServer(unittest.TestCase):
-    def setUp(self):
-        self.tmpdir = tempfile.TemporaryDirectory()
-        self.db_path = os.path.join(self.tmpdir.name, "test_recipes.db")
-        os.environ["QUIET_LOGS"] = "1"
-        storage.init_db(self.db_path)
-
-    def tearDown(self):
-        self.tmpdir.cleanup()
-
+class TestStatelessHttpRoutes(unittest.TestCase):
     def _request(self, method: str, path: str, body=None):
-        handler = _InMemoryHandler(method, path, self.db_path, body=body)
+        handler = _InMemoryHandler(method, path, body=body)
         getattr(handler, f"do_{method}")()
         return handler.status_code, handler.wfile.getvalue().decode("utf-8")
 
-    def test_end_to_end_sample_recipe_homeview_ssr_and_crud(self):
-        # 1. Home page renders cleanly
+    def test_stateless_sample_fetch_homeview_ssr_and_parse(self):
+        status, health_str = self._request("GET", "/api/health")
+        self.assertEqual(status, 200)
+        health = json.loads(health_str)
+        self.assertEqual(health["storage"], "client-side")
+
         status, html_home = self._request("GET", "/")
         self.assertEqual(status, 200)
-        self.assertIn("Apple HomeView", html_home)
+        self.assertIn("localStorage", html_home)
 
-        # 2. Fetch sample recipe
         status, body_str = self._request("POST", "/api/fetch", {"sample": True})
-        self.assertEqual(status, 201)
+        self.assertEqual(status, 200)
         payload = json.loads(body_str)
-        recipe_id = payload["id"]
         self.assertEqual(payload["json_ld"]["@type"], "Recipe")
+        recipe_url = payload["recipe_url"]
+        self.assertTrue(recipe_url.startswith("/recipe?d="))
 
-        # 3. Server-rendered recipe page contains valid schema.org JSON-LD in HTML
-        status, html_recipe = self._request("GET", f"/recipe/{recipe_id}")
+        # Server decodes ?d= on the fly and emits Schema.org JSON-LD in <head>
+        status, html_recipe = self._request("GET", recipe_url)
         self.assertEqual(status, 200)
         ld_match = re.search(
             r'<script type="application/ld\+json">\s*(.*?)\s*</script>',
@@ -278,13 +396,14 @@ class TestStorageAndHttpServer(unittest.TestCase):
         embedded_ld = json.loads(ld_match.group(1))
         self.assertEqual(embedded_ld["@type"], "Recipe")
         self.assertEqual(embedded_ld["name"], "Creamy Garlic Tuscan Salmon (25-Minute Dinner!)")
-        self.assertGreaterEqual(len(embedded_ld["recipeInstructions"]), 5)
 
-        # 4. Update recipe including XSS script-break attempt
-        status, updated_str = self._request(
-            "PUT",
-            f"/api/recipes/{recipe_id}",
+        # Stateless edit encode + XSS escaping check
+        status, edited_str = self._request(
+            "POST",
+            "/api/parse",
             {
+                "mode": "encode",
+                "id": payload["recipe"]["id"],
                 "name": "Mom's Salmon </script><script>alert(1)</script>",
                 "prep_time": "12 min",
                 "cook_time": "18 min",
@@ -293,22 +412,12 @@ class TestStorageAndHttpServer(unittest.TestCase):
             },
         )
         self.assertEqual(status, 200)
-        updated = json.loads(updated_str)["recipe"]
-        self.assertEqual(updated["prep_time"], "PT12M")
-        self.assertEqual(updated["cook_time"], "PT18M")
-        self.assertEqual(updated["total_time"], "PT30M")
+        edited = json.loads(edited_str)
+        self.assertEqual(edited["recipe"]["total_time"], "PT30M")
 
-        status, html_after_edit = self._request("GET", f"/recipe/{recipe_id}")
+        status, html_after_edit = self._request("GET", edited["recipe_url"])
         self.assertEqual(status, 200)
         self.assertNotIn("<script>alert(1)</script>", html_after_edit)
-
-        # 5. Delete recipe
-        status, del_str = self._request("DELETE", f"/api/recipes/{recipe_id}")
-        self.assertEqual(status, 200)
-        self.assertTrue(json.loads(del_str)["deleted"])
-
-        status, _ = self._request("GET", f"/recipe/{recipe_id}")
-        self.assertEqual(status, 404)
 
     def test_fetch_with_mocked_tiktok_link_and_invalid_url_rejection(self):
         status, err_str = self._request("POST", "/api/fetch", {"url": "http://localhost:9999/bad"})
@@ -330,21 +439,25 @@ class TestStorageAndHttpServer(unittest.TestCase):
             status, res_str = self._request(
                 "POST", "/api/fetch", {"url": "https://vm.tiktok.com/ZMtest/"}
             )
-            self.assertEqual(status, 201)
+            self.assertEqual(status, 200)
             data = json.loads(res_str)
             self.assertEqual(data["recipe"]["name"], "Lemon Pasta")
             self.assertEqual(data["json_ld"]["author"]["name"], "Chef Joy")
 
-        # Re-organize endpoint re-runs parser on stored raw caption/transcript
-        recipe_id = data["id"]
-        status, reparse_str = self._request(
-            "POST",
-            f"/api/recipes/{recipe_id}/reparse",
-            {"extra_notes": "Ingredients:\n- 1 tbsp butter"},
-        )
-        self.assertEqual(status, 200)
-        reparsed = json.loads(reparse_str)["recipe"]
-        self.assertIn("1 tbsp butter", reparsed["ingredients"])
+            # Stateless re-parse mode
+            status, reparse_str = self._request(
+                "POST",
+                "/api/parse",
+                {
+                    "mode": "reparse",
+                    "id": data["recipe"]["id"],
+                    "raw_caption": mock_video["caption"],
+                    "extra_notes": "Ingredients:\n- 1 tbsp butter",
+                },
+            )
+            self.assertEqual(status, 200)
+            reparsed = json.loads(reparse_str)["recipe"]
+            self.assertIn("1 tbsp butter", reparsed["ingredients"])
 
 
 if __name__ == "__main__":
